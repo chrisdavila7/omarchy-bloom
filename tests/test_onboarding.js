@@ -17,24 +17,6 @@ assert.equal(o.inspect([{modmask:64,key:'mouse:274',dispatcher:'__lua',arg:'1',d
 assert.equal(o.inspect([{modmask:64,key:'mouse:274',description:'Other'},{modmask:72,key:'mouse:274'},{modmask:68,key:'mouse:274'}]).free,undefined);
 assert(o.inspect([{modmask:64,key:'mouse:274',dispatcher:'exec',arg:'omarchy-shell io.github.chrisdavila7.bloom toggle'}]).confirmed);
 assert(!o.inspect([{arg:'echo omarchy-shell io.github.chrisdavila7.bloom toggle-other'}]).confirmed);
-const free = o.inspect([]);
-const withPad = o.setup(true, free), noPad = o.setup(false, free);
-assert(withPad.includes('\nhl.gesture({ fingers = 3, direction = "up"'));            // active, not commented out
-assert(!/^--\s*hl\.gesture/m.test(withPad));
-assert(withPad.includes('-- remove if 3-finger swipe up is already used'));
-assert(withPad.includes('hl.exec_cmd("omarchy-shell io.github.chrisdavila7.bloom toggle")'));
-assert(withPad.includes('o.bind("SUPER + mouse:274", "Bloom"'));
-assert(!noPad.includes('hl.gesture'));
-assert(!noPad.includes('3-finger'));
-assert(noPad.includes('o.bind("SUPER + mouse:274", "Bloom"'));
-assert(o.setup(true, o.inspect([{modmask:64,key:'mouse:274',description:'x'}])).includes('o.bind("SUPER + ALT + mouse:274"'));
-assert(o.setup(false, o.inspect([{modmask:64,key:'mouse:274'},{modmask:72,key:'mouse:274'}])).includes('o.bind("SUPER + CTRL + mouse:274"'));
-assert(!o.setup(false,null).includes('o.bind('));
-assert.equal((noPad.match(/hl.layer_rule/g)||[]).length,2);
-// the README example is the generator's output
-const readme = fs.readFileSync('README.md','utf8');
-const m = readme.match(/```lua\n(-- Bloom setup[\s\S]*?)\n```/);
-assert(m && m[1] === withPad, 'README setup example must equal the generator output');
 const learned=o.progress(null,false,false), shows=o.progress(null,false,true);
 const hint=(hover,occ,vert=false,drag=false,seen={},place=false)=>o.hint(true,learned,shows,seen,hover,occ,false,false,vert,drag,place);
 assert.equal(hint(false,false),'switch'); assert.equal(hint(true,true),'move');

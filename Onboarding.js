@@ -37,16 +37,6 @@ function label(b) {
     var k = String(b.key || b.keycode)
     s.push(k === 'mouse:274' ? 'Middle' : k === 'mouse:272' ? 'Left' : k === 'mouse:273' ? 'Right' : k); return s.join(' + ')
 }
-// The one generator behind Copy setup (welcome action, Settings Trigger button, README example).
-function setup(hasTouchpad, binds) {
-    var lines = ['-- Bloom setup: paste into ~/.config/hypr/bindings.lua, then run hyprctl reload.']
-    if (hasTouchpad) lines.push('-- remove if 3-finger swipe up is already used', 'hl.gesture({ fingers = 3, direction = "up", action = function()', '  hl.exec_cmd("' + TOGGLE + '")', 'end })')
-    var mods = { 64: 'SUPER', 72: 'SUPER + ALT', 68: 'SUPER + CTRL' }
-    if (binds && mods[binds.free]) lines.push('o.bind("' + mods[binds.free] + ' + mouse:274", "Bloom", "' + TOGGLE + '")')
-    else lines.push('-- No free SUPER / SUPER + ALT / SUPER + CTRL + mouse:274 found (or bindings could not be read): choose your own binding.')
-    lines.push('hl.layer_rule({ match = { namespace = "^bloom$" }, blur = true, ignore_alpha = 0.2, no_anim = true, animation = "none" })', 'hl.layer_rule({ match = { namespace = "^bloom-veil$" }, no_anim = true, animation = "none" })')
-    return lines.join('\n')
-}
 // placeEligible: a drag is in progress, the pointer is over/near the revealed petal and not yet over a chip, and
 // some chip there accepts side-by-side placement. A completed drag-move needs no hint, so this is checked
 // independently of 'move'.

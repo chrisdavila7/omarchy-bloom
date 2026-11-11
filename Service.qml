@@ -8,6 +8,7 @@ import qs.Commons as Host
 import "Geometry.js" as G
 import "ColumnGeometry.js" as CG
 import "Onboarding.js" as OB
+import "Triggers.js" as TR
 import "Pinned.js" as PN
 import "Support.js" as SP
 import "HyprLook.js" as HL
@@ -667,7 +668,7 @@ Item {
     function persistSettings() { settingsTimer.restart() }
     Timer { id: settingsTimer; interval: th.settingsDebounceMs; onTriggered: root.writeSettings() }
     function writeSettings() {
-        Quickshell.execDetached(["sh", "-c", 'mkdir -p "$1" && printf "%s\\n" "$2" > "$3.tmp" && mv "$3.tmp" "$3"', "sh", settingsDir, JSON.stringify({ layout: layoutMode, theme: themeMode, hints: hintsOn, hintOpens: hintOpens, learned: learned, hintShows: hintShows, ipcTriggerSeen: ipcTriggerSeen, pinned: pinnedSetting, unsupportedNoticeFor: unsupportedNoticeFor }), settingsPath])
+        Quickshell.execDetached(["sh", "-c", 'mkdir -p "$1" && printf "%s\\n" "$2" > "$3.tmp" && mv "$3.tmp" "$3"', "sh", settingsDir, JSON.stringify({ layout: layoutMode, theme: themeMode, hints: hintsOn, hintOpens: hintOpens, learned: learned, hintShows: hintShows, ipcTriggerSeen: ipcTriggerSeen, pinned: pinnedSetting, gesture: gestureSetting || null, mouse: mouseSetting || null, unsupportedNoticeFor: unsupportedNoticeFor }), settingsPath])
     }
     FileView {
         id: settingsFile
@@ -684,6 +685,8 @@ Item {
                 root.hintShows = OB.progress(o.hintShows, true, true)
                 root.ipcTriggerSeen = o.ipcTriggerSeen === true
                 const pv = PN.valid(o.pinned); root.pinnedSetting = pv === null ? "auto" : pv
+                const gv = TR.validGesture(o.gesture); root.gestureSetting = gv === null ? "" : gv
+                const mv = TR.validMouse(o.mouse); root.mouseSetting = mv === null ? "" : mv
                 root.unsupportedNoticeFor = typeof o.unsupportedNoticeFor === "string" ? o.unsupportedNoticeFor : ""
                 if (typeof o.hints === "boolean") root.hintsOn = o.hints
                 if (Number.isInteger(o.hintOpens) && o.hintOpens >= 0) root.hintOpens = o.hintOpens
@@ -693,10 +696,29 @@ Item {
         // No settings file at all = a fresh install: say hello once (the file written below makes it never repeat)
         onLoadFailed: function (error) { if (error === FileViewError.FileNotFound) root.welcomePending = true; root.settingsReady = true; root.afterProbe() }
     }
-    // ---- trigger snippet + one-time welcome (Bloom never edits the user's config)
+    // ---- triggers: Bloom writes ONLY its own bloom-triggers.lua (Triggers.js), after the user picked something; the user
+    // includes it once from bindings.lua. Bloom never edits the user's own Hyprland files (it only reads them to detect state).
+    // Saved choice (settings.json "gesture": off | 3up | 4up, "mouse": off | super-middle | super-alt-middle); "" = never chosen,
+    // then Settings shows what the user's own lines already provide (manualGesture / manualMouse), else off.
+    property string gestureSetting: ""
+    property string mouseSetting: ""
+    readonly property string hyprDir: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/hypr"
+    readonly property string triggersPath: hyprDir + "/" + TR.FILE
+    property var triggerScan: null            // {include, manual, file, fingers} from the read-only scan of hypr/*.lua
+    property var rawBinds: []
     property var detectedBinds: null
     property var detectedTouchpad: null
-    property bool copyPending: false
+    property bool applying: false
+    property var pendingPick: null
+    readonly property string triggerState: TR.state(triggerScan)       // unknown | fresh (not included yet) | included
+    readonly property bool triggerIncluded: triggerState === "included"
+    readonly property bool triggerManual: TR.manual(triggerScan, rawBinds)     // the user's own Bloom lines are in their config
+    readonly property bool triggerFile: triggerScan ? triggerScan.file : false
+    readonly property string triggersFile: !triggerFile ? "missing" : triggerIncluded ? "included" : "managed"
+    readonly property string manualGesture: TR.manualGesture(triggerScan)
+    readonly property string manualMouse: TR.manualMouse(rawBinds)
+    readonly property string gestureShown: gestureSetting || manualGesture || "off"
+    readonly property string mouseShown: mouseSetting || manualMouse || "off"
     // Lua binds are opaque to hyprctl (dispatcher "__lua"); a bind counts as Bloom's only by its description (see Onboarding.js).
     readonly property string triggerStatus: detectedBinds && detectedBinds.confirmed ? detectedBinds.confirmed + " ✓"
         : detectedBinds && detectedBinds.labeled ? detectedBinds.labeled + " ✓"
@@ -704,15 +726,49 @@ Item {
     function detectTriggers() {
         if (!devicesProc.running) devicesProc.running = true
         if (!bindsProc.running) bindsProc.running = true
+        if (!scanProc.running) { scanProc.command = ["sh", "-c", TR.SCAN, "sh", hyprDir]; scanProc.running = true }
     }
-    function finishCopy() {
-        if (!copyPending || devicesProc.running || bindsProc.running) return
-        copyPending = false
-        // "--": the block starts with "--" (a Lua comment), which wl-copy would otherwise parse as an option
-        Quickshell.execDetached(["wl-copy", "--", OB.setup(detectedTouchpad === true, detectedBinds)])
-        toast("Copied. Paste into ~/.config/hypr/bindings.lua, then hyprctl reload")
+    function mouseInUse(name) { return name !== mouseShown && TR.inUse(rawBinds, name) }
+    function setGesture(name) { return TR.validGesture(name) === null ? "gesture must be off, 3up or 4up" : pickTrigger("gesture", name) }
+    function setMouse(name) { return TR.validMouse(name) === null ? "mouse must be off, super-middle or super-alt-middle" : pickTrigger("mouse", name) }
+    // A trigger the user's own lines provide is not Bloom's to add or remove: it maps to "off" in the managed set.
+    function managedG(v) { return v === manualGesture ? "off" : (v || "off") }
+    function managedM(v) { return v === manualMouse ? "off" : (v || "off") }
+    // Returns "" when accepted (applied asynchronously; the choice is saved once Hyprland accepted it), else the reason.
+    function pickTrigger(kind, name) {
+        const gest = kind === "gesture"
+        if (triggerState === "unknown") return "can't read your Hyprland config yet"
+        if (!triggerIncluded) return "add the line to bindings.lua first"       // before it is included the only action is copying the line
+        if (applying) return "busy"
+        if (name === (gest ? gestureShown : mouseShown)) return ""
+        if (name === "off" && (gest ? manualGesture : manualMouse)) return "defined in bindings.lua, remove it there to turn it off"
+        if (!gest && name !== "off" && mouseInUse(name)) return "that mouse combo is in use"
+        if (gest && name !== "off" && detectedTouchpad !== true) return "no touchpad found"
+        const newG = gest ? name : gestureSetting, newM = gest ? mouseSetting : name
+        const pl = TR.plan({ oldG: managedG(gestureSetting), oldM: managedM(mouseSetting), newG: managedG(newG), newM: managedM(newM), first: !triggerFile })
+        pendingPick = { g: newG, m: newM }
+        applying = true
+        // Gesture first (the only step Hyprland can refuse: a gesture shadowed by another is not saved), then the bind (removed live only when a fresh binds read shows
+        // exactly one bind on the combo, Bloom's managed one; see Triggers.js), then the file.
+        applyProc.command = ["sh", "-c", TR.APPLY, "sh"].concat(TR.applyArgs(pl, hyprDir, TR.fileText(managedG(newG), managedM(newM)), triggersPath))
+        applyProc.running = true
+        return ""
     }
-    function copySnippet() { copyPending = true; detectTriggers() }
+    function afterApply(code, out) {
+        const p = pendingPick; pendingPick = null
+        if (!p) return
+        if (code === 0) {
+            gestureSetting = p.g; mouseSetting = p.m; persistSettings()
+            // an old trigger Bloom cannot prove it registered (lost in a reload) is left alone until the next reload
+            toast(TR.parseApply(out).deferred ? "Saved. The old shortcut stays until the next hyprctl reload" : "Trigger updated")
+        } else toast(code === 3 ? "Couldn't apply: " + TR.errorLine(out) : "Couldn't write " + TR.FILE)
+        detectTriggers()
+    }
+    // The only setup action: copy the one include line (Bloom never edits bindings.lua).
+    function copyInclude() {
+        Quickshell.execDetached(["wl-copy", "--", TR.INCLUDE_TEXT])
+        toast("Copied. Add it to ~/.config/hypr/bindings.lua once")
+    }
     Process {
         id: devicesProc
         command: ["timeout", "3s", "hyprctl", "-j", "devices"]
@@ -720,7 +776,6 @@ Item {
         onExited: function(code) {
             root.detectedTouchpad = null
             if (code === 0) try { root.detectedTouchpad = OB.touchpad(JSON.parse(devicesOut.text)) } catch(e) {}
-            Qt.callLater(root.finishCopy)
         }
     }
     Process {
@@ -729,9 +784,20 @@ Item {
         stdout: StdioCollector { id: bindsOut }
         onExited: function(code) {
             root.detectedBinds = null
-            if (code === 0) try { root.detectedBinds = OB.inspect(JSON.parse(bindsOut.text)) } catch(e) {}
-            Qt.callLater(root.finishCopy)
+            if (code === 0) try { const b = JSON.parse(bindsOut.text); root.rawBinds = b; root.detectedBinds = OB.inspect(b) } catch(e) {}
         }
+    }
+    Process {
+        id: scanProc
+        stdout: StdioCollector { id: scanOut }
+        onExited: function(code) {
+            root.triggerScan = code === 0 ? TR.parseScan(scanOut.text) : null
+        }
+    }
+    Process {
+        id: applyProc
+        stdout: StdioCollector { id: applyOut }
+        onExited: function(code) { root.applying = false; root.afterApply(code, applyOut.text) }
     }
     readonly property color widgetAccent: th.accent
     function welcome() {
@@ -742,10 +808,10 @@ Item {
     Process {
         id: welcomeProc
         command: ["notify-send", "-a", "Bloom", "--action=try=Try it now", "--action=copy=Copy setup", "--wait", "Bloom is installed",
-                  "Open it from the bar icon, or try it now. You can also copy setup instructions."]
+                  "Open it from the bar icon, or try it now. Copy setup copies the one line that lets you pick a gesture or mouse button in Settings."]
         stdout: StdioCollector { id: welcomeOut }
         onExited: function () {
-            if (welcomeOut.text.trim() === "copy") root.copySnippet()
+            if (welcomeOut.text.trim() === "copy") root.copyInclude()
             else if (welcomeOut.text.trim() === "try") root.openFocusedCenter()
         }
     }
@@ -1513,8 +1579,10 @@ Item {
         function theme(name: string): string { return root.setTheme(name) ? root.themeMode : "error: theme must be neutral or omarchy" }
         function hints(state: string): string { return root.setHints(state === "on" ? true : state === "off" ? false : null) ? (root.hintsOn ? "on" : "off") : "error: hints must be on or off" }
         function pinned(value: string): string { return root.setPinned(value) ? String(root.pinnedSetting) : "error: pinned must be auto, 3, 5 or 10" }
+        function gesture(name: string): string { const e = root.setGesture(name); return e ? "error: " + e : name }
+        function mouse(name: string): string { const e = root.setMouse(name); return e ? "error: " + e : name }
         function reloadLook(): string { root.reloadLook(); return "ok" }
-        function status(): string { return JSON.stringify({pinned: root.pinnedSetting, pinnedCount: root.pinnedCount, pinnedSource: root.pinnedSource, barWorkspaces: root.barWsCount, support: root.supportState, supportReason: root.supportReason, unsupportedNoticeFor: root.unsupportedNoticeFor, version: root.bloomVersion, open: root.shown && root.active, shown: root.shown, pending: root.pending, layout: root.layoutMode, theme: root.themeMode, hints: root.hintsOn, hintOpens: root.hintOpens, learned: root.learned, hintShows: root.hintShows, ipcTriggerSeen: root.ipcTriggerSeen, triggerStatus: root.triggerStatus, touchpad: root.detectedTouchpad, triggerDetection: root.detectedBinds, reducedMotion: root.th.reduced, hypr: Object.assign({loaded: root.hyprRaw !== null}, HL.summary(root.look))}) }
+        function status(): string { return JSON.stringify({pinned: root.pinnedSetting, pinnedCount: root.pinnedCount, pinnedSource: root.pinnedSource, barWorkspaces: root.barWsCount, support: root.supportState, supportReason: root.supportReason, unsupportedNoticeFor: root.unsupportedNoticeFor, version: root.bloomVersion, open: root.shown && root.active, shown: root.shown, pending: root.pending, layout: root.layoutMode, theme: root.themeMode, hints: root.hintsOn, hintOpens: root.hintOpens, learned: root.learned, hintShows: root.hintShows, gesture: root.gestureShown, mouse: root.mouseShown, gestureSaved: root.gestureSetting || null, mouseSaved: root.mouseSetting || null, triggersFile: root.triggersFile, triggerState: root.triggerState, triggerManual: root.triggerManual, triggerApplying: root.applying, ipcTriggerSeen: root.ipcTriggerSeen, triggerStatus: root.triggerStatus, touchpad: root.detectedTouchpad, triggerDetection: root.detectedBinds, reducedMotion: root.th.reduced, hypr: Object.assign({loaded: root.hyprRaw !== null}, HL.summary(root.look))}) }
     }
     Process {
         id: cursorProc
@@ -2561,98 +2629,128 @@ Item {
             SoftShadow { radius: root.th.cardRadius }
             // swallow clicks on the card background
             MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton }
-            TextMetrics { id: labelMetrics; text: "Trigger"; font.family: root.th.font; font.pixelSize: root.th.cardLabelPx; font.weight: Font.Medium }
+            TextMetrics { id: labelMetrics; text: "Gesture"; font.family: root.th.font; font.pixelSize: root.th.cardLabelPx; font.weight: Font.Medium }
             Column {
                 id: cardRows
                 x: root.th.cardPad; y: root.th.cardPad
                 spacing: root.th.cardRowGap
-                // one segmented row per setting (same delegate for both)
+                // One row per setting. kind: seg = segmented control (same delegate for all), setup = full-width "add the include line"
+                // text + Copy button (shown until bloom-triggers.lua is included), caption = one full-width hint line.
+                // Gesture needs a touchpad. Gesture/Mouse rows show the current state even before the include (dimmed, locked).
                 Repeater {
-                    model: [
-                        { key: "layout", label: "Layout", opts: [{ name: "bloom", label: "Bloom" }, { name: "vertical", label: "Vertical" }] },
-                        { key: "theme", label: "Theme", opts: [{ name: "neutral", label: "Neutral" }, { name: "omarchy", label: "Omarchy" }] },
-                        { key: "pinned", label: "Pinned", opts: [{ name: "auto", label: "Auto" }, { name: "3", label: "3" }, { name: "5", label: "5" }, { name: "10", label: "10" }] },
-                        { key: "hints", label: "Hints", opts: [{ name: "on", label: "On" }, { name: "off", label: "Off" }] },
-                        { key: "trigger", label: "Trigger", opts: [] }      // status text + a Copy button (copies the setup block)
-                    ]
+                    model: {
+                        const rows = [
+                            { key: "layout", kind: "seg", label: "Layout", opts: [{ name: "bloom", label: "Bloom" }, { name: "vertical", label: "Vertical" }] },
+                            { key: "theme", kind: "seg", label: "Theme", opts: [{ name: "neutral", label: "Neutral" }, { name: "omarchy", label: "Omarchy" }] },
+                            { key: "pinned", kind: "seg", label: "Pinned", opts: [{ name: "auto", label: "Auto" }, { name: "3", label: "3" }, { name: "5", label: "5" }, { name: "10", label: "10" }] },
+                            { key: "hints", kind: "seg", label: "Hints", opts: [{ name: "on", label: "On" }, { name: "off", label: "Off" }] }
+                        ]
+                        if (root.detectedTouchpad === true) rows.push({ key: "gesture", kind: "seg", label: "Gesture", opts: TR.gestures })
+                        rows.push({ key: "mouse", kind: "seg", label: "Mouse", opts: TR.mice })
+                        if (root.triggerState === "fresh") rows.push({ key: "setup", kind: "setup", label: "", text: "Add one line to bindings.lua" })
+                        else if (root.triggerIncluded && root.triggerManual) rows.push({ key: "caption", kind: "caption", label: "", text: "Bloom trigger also defined in bindings.lua" })
+                        return rows
+                    }
                     delegate: Row {
                         id: setRow
                         required property var modelData
-                        readonly property string cur: modelData.key === "layout" ? root.layoutMode : modelData.key === "theme" ? root.themeMode : modelData.key === "pinned" ? String(root.pinnedSetting) : (root.hintsOn ? "on" : "off")
-                        readonly property real segw: (root.th.segW * 2) / Math.max(1, modelData.opts.length)   // every segmented control is 152 px wide (2 segments = 74 px, 4 = 37 px)
-                        readonly property bool button: modelData.key === "trigger"
+                        readonly property string cur: modelData.key === "layout" ? root.layoutMode : modelData.key === "theme" ? root.themeMode : modelData.key === "pinned" ? String(root.pinnedSetting)
+                            : modelData.key === "gesture" ? root.gestureShown : modelData.key === "mouse" ? root.mouseShown : (root.hintsOn ? "on" : "off")
+                        readonly property bool seg: modelData.kind === "seg"
+                        readonly property real totalW: root.th.segW * 2    // segments share 148 px inside the 152 px control (2 px inset each side)
+                        readonly property real weightSum: seg ? modelData.opts.reduce((a, o) => a + (o.w || 1), 0) : 1
+                        function segX(i) { let a = 0; for (let k = 0; k < i; k++) a += (modelData.opts[k].w || 1); return a / weightSum * totalW }
+                        function segWd(i) { return (modelData.opts[i].w || 1) / weightSum * totalW }
+                        readonly property int curIdx: seg ? Math.max(0, modelData.opts.findIndex(o => o.name === cur)) : 0
+                        readonly property bool full: modelData.kind === "caption" || modelData.kind === "setup"
                         height: root.th.cardRow
                         spacing: 14
                         Text {
+                            visible: !setRow.full
                             anchors.verticalCenter: parent.verticalCenter
                             width: labelMetrics.width
                             text: setRow.modelData.label; textFormat: Text.PlainText
                             color: root.th.text; opacity: 0.85
                             font.family: root.th.font; font.pixelSize: root.th.cardLabelPx; font.weight: Font.Medium
                         }
-                        // segmented control
                         Item {
                             anchors.verticalCenter: parent.verticalCenter
-                            width: root.th.segW * 2 + 4; height: 24
-                            Rectangle { visible: !setRow.button; anchors.fill: parent; radius: 8; color: Qt.rgba(0, 0, 0, 0.22) }
+                            width: setRow.full ? root.th.segW * 2 + 4 + labelMetrics.width + 14 : root.th.segW * 2 + 4; height: setRow.full ? root.th.cardRow : 24
+                            Rectangle { visible: setRow.seg; anchors.fill: parent; radius: 8; color: Qt.rgba(0, 0, 0, 0.22) }
                             Rectangle {
-                                visible: !setRow.button
-                                y: 2; height: parent.height - 4; width: setRow.segw; radius: 6
-                                x: 2 + Math.max(0, setRow.modelData.opts.findIndex(o => o.name === setRow.cur)) * setRow.segw
+                                visible: setRow.seg
+                                y: 2; height: parent.height - 4; width: setRow.seg ? setRow.segWd(setRow.curIdx) : 0; radius: 6
+                                x: 2 + (setRow.seg ? setRow.segX(setRow.curIdx) : 0)
                                 color: Qt.rgba(1, 1, 1, root.th.pillAlpha)
                                 Behavior on x { NumberAnimation { duration: root.dur(root.th.segMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                                Behavior on width { NumberAnimation { duration: root.dur(root.th.segMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
                             }
                             Repeater {
-                                model: setRow.modelData.opts
+                                model: setRow.seg ? setRow.modelData.opts : []
                                 delegate: Item {
+                                    id: segItem
                                     required property int index
                                     required property var modelData
-                                    x: 2 + index * setRow.segw; width: setRow.segw; height: parent.height
+                                    // a mouse combo bound to something that is not Bloom: dimmed, unclickable, reads "In use" on hover.
+                                    // locked: the include line is not installed yet, so the rows only show the current state.
+                                    readonly property bool taken: setRow.modelData.key === "mouse" && root.mouseInUse(modelData.name)
+                                    readonly property bool locked: (setRow.modelData.key === "mouse" || setRow.modelData.key === "gesture") && !root.triggerIncluded
+                                    x: 2 + setRow.segX(index); width: setRow.segWd(index); height: parent.height
                                     readonly property bool on: setRow.cur === modelData.name
                                     Text {
                                         anchors.centerIn: parent
-                                        text: parent.modelData.label; textFormat: Text.PlainText
-                                        color: root.th.text; opacity: parent.on ? 1 : (segMouse.containsMouse ? 0.85 : 0.6)
+                                        width: parent.width - 2; horizontalAlignment: Text.AlignHCenter
+                                        fontSizeMode: Text.HorizontalFit; minimumPixelSize: 8
+                                        text: segItem.taken && segMouse.containsMouse ? "In use" : segItem.modelData.label; textFormat: Text.PlainText
+                                        color: root.th.text; opacity: (segItem.taken ? 0.28 : parent.on ? 1 : (segMouse.containsMouse ? 0.85 : 0.6)) * (segItem.locked ? 0.55 : 1)
                                         font.family: root.th.font; font.pixelSize: root.th.segPx; font.weight: Font.Medium
                                         Behavior on opacity { NumberAnimation { duration: root.dur(120) } }
                                     }
                                     MouseArea {
                                         id: segMouse
                                         anchors.fill: parent; hoverEnabled: true
+                                        enabled: !segItem.taken
                                         onClicked: {
-                                            const k = setRow.modelData.key, n = parent.modelData.name
-                                            if (k === "layout") root.setLayout(n); else if (k === "theme") root.setTheme(n); else if (k === "pinned") root.setPinned(n); else root.setHints(n === "on")
+                                            const k = setRow.modelData.key, n = segItem.modelData.name
+                                            if (segItem.locked) { root.toast("Add the line to bindings.lua first"); return }
+                                            if (k === "layout") root.setLayout(n); else if (k === "theme") root.setTheme(n); else if (k === "pinned") root.setPinned(n)
+                                            else if (k === "gesture") { const e = root.setGesture(n); if (e) root.toast(e.charAt(0).toUpperCase() + e.slice(1)) }
+                                            else if (k === "mouse") { const e = root.setMouse(n); if (e) root.toast(e.charAt(0).toUpperCase() + e.slice(1)) }
+                                            else root.setHints(n === "on")
                                         }
                                     }
                                 }
                             }
-                            // Trigger row: the status as plain value text, and a compact one-segment "Copy" button (same control style)
+                            // setup status / caption: plain text across the row
                             Text {
-                                visible: setRow.button
-                                x: 2; width: parent.width - trigBtn.width - 8; height: parent.height
-                                verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9
-                                text: root.triggerStatus; textFormat: Text.PlainText
-                                color: root.triggerStatus === "Not set" ? root.th.accent : root.th.text
-                                opacity: root.triggerStatus === "Not set" ? 1 : 0.72
+                                visible: !setRow.seg
+                                x: 6
+                                width: parent.width - (setRow.modelData.kind === "setup" ? setBtn.width + 14 : 10); height: parent.height
+                                verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
+                                wrapMode: Text.NoWrap
+                                fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9
+                                text: setRow.modelData.text || ""; textFormat: Text.PlainText
+                                color: setRow.modelData.kind === "setup" ? root.th.accent : root.th.text
+                                opacity: setRow.modelData.kind === "setup" ? 1 : 0.65
                                 font.family: root.th.font; font.pixelSize: root.th.segPx; font.weight: Font.Medium
                             }
                             Item {
-                                id: trigBtn
-                                visible: setRow.button
-                                anchors.right: parent.right; width: 48; height: parent.height
+                                id: setBtn
+                                visible: setRow.modelData.kind === "setup"
+                                anchors.right: parent.right; width: 48; height: 24; y: 2
                                 Rectangle { anchors.fill: parent; radius: 8; color: Qt.rgba(0, 0, 0, 0.22) }
                                 Rectangle {
                                     x: 2; y: 2; width: parent.width - 4; height: parent.height - 4; radius: 6
-                                    color: Qt.rgba(1, 1, 1, trigMouse.pressed ? root.th.pillAlpha * 1.6 : trigMouse.containsMouse ? root.th.pillAlpha * 1.25 : root.th.pillAlpha)
+                                    color: Qt.rgba(1, 1, 1, setMouse.pressed ? root.th.pillAlpha * 1.6 : setMouse.containsMouse ? root.th.pillAlpha * 1.25 : root.th.pillAlpha)
                                     Behavior on color { ColorAnimation { duration: root.dur(120) } }
                                 }
                                 Text {
                                     anchors.centerIn: parent
                                     text: "Copy"; textFormat: Text.PlainText
-                                    color: root.th.text; opacity: trigMouse.containsMouse ? 1 : 0.85
+                                    color: root.th.text; opacity: setMouse.containsMouse ? 1 : 0.85
                                     font.family: root.th.font; font.pixelSize: root.th.segPx; font.weight: Font.Medium
                                 }
-                                MouseArea { id: trigMouse; anchors.fill: parent; hoverEnabled: true; enabled: setRow.button; onClicked: root.copySnippet() }
+                                MouseArea { id: setMouse; anchors.fill: parent; hoverEnabled: true; enabled: setBtn.visible; onClicked: root.copyInclude() }
                             }
                         }
                     }

@@ -23,7 +23,7 @@ Version 1.3.0 (see `CHANGELOG.md`).
 - The current workspace carries a faint accent wash; empty workspaces are dimmer, occupied ones show window-count pips.
 - Contextual hints in the well retire as you learn each action, with an eight-open cap per hint.
 - **Pinned** workspaces: the ring/column always shows workspaces 1..N (occupied or current ones beyond N are added; with several monitors, slots that live on another monitor are left out and this monitor's own workspaces beyond N are added). `auto` (default) follows the Omarchy bar's Workspaces widget, which today always shows five, so auto resolves to 5; override with 3, 5 or 10.
-- A Settings petal/slot (gear) with **Layout** (Bloom / Vertical), **Theme** (Neutral / Omarchy), **Hints** (On / Off), **Pinned** (Auto / 3 / 5 / 10) and a **Trigger** row (status text plus a compact **Copy** button for the setup block).
+- A Settings petal/slot (gear) with **Layout** (Bloom / Vertical), **Theme** (Neutral / Omarchy), **Hints** (On / Off), **Pinned** (Auto / 3 / 5 / 10) and, once the one include line below is in place, **Gesture** (Off / 3↑ / 4↑, only on a machine with a touchpad) and **Mouse** (Off / Super+Mid / Super+Alt+Mid) rows that set up the trigger for you.
 - Unsupported setups are detected once at start (Hyprland older than 0.55, or not running a Lua config): Bloom sends one notification per Bloom version, and a toggle or bar click then shows a `Bloom needs Hyprland 0.55+ with a Lua config` toast instead of silently doing nothing.
 - Follows your Hyprland look: animation speed and curve, `active_opacity`, shadow and blur (see below). Rounding, gaps and borders are not followed.
 - Never takes keyboard focus.
@@ -33,7 +33,7 @@ Version 1.3.0 (see `CHANGELOG.md`).
 - Omarchy with its Quickshell shell.
 - Hyprland 0.55 or newer with a **Lua** config (0.55 introduced the Lua config and every Lua dispatcher Bloom uses). Tested on 0.56. Bloom dispatches through Hyprland's Lua API, so it does not work with hyprlang configs.
 - `python3`, only for side-by-side placement.
-- `timeout` (coreutils), `wl-copy` (wl-clipboard) and `notify-send`, only for the Trigger button and the first-run welcome notification (the notification daemon must support actions for the Copy setup button).
+- `timeout` (coreutils), `python3`, `wl-copy` (wl-clipboard) and `notify-send`, only for the Settings trigger rows and the first-run welcome notification (the notification daemon must support actions for its Copy setup button).
 - A Nerd Font for the layout glyphs and the gear. Bloom asks fontconfig which installed family has them (Omarchy's own `monospace` family first, normally JetBrainsMono Nerd Font). Without one, the current vertical slot shows its number plus the accent tick and the gear a plain symbol.
 - Omarchy's workspace layout files (`~/.local/state/omarchy/workspace-layouts/<n>.lua` and `default.lua`) are read for the layout glyphs and side-by-side placement. If they are missing, Bloom falls back to Hyprland's reported layout, then `dwindle`.
 - Omarchy's `o.workspace_mode` Lua helper is called only during side-by-side placement (to briefly set a scratch workspace to dwindle). If that step fails, Bloom falls back to a plain move.
@@ -44,26 +44,39 @@ Version 1.3.0 (see `CHANGELOG.md`).
 omarchy plugin add https://github.com/chrisdavila7/omarchy-bloom --enable
 ```
 
-The interactive installer offers a bar section for the Bloom icon (the default is left, where Omarchy normally puts workspaces). Bloom never edits your Hyprland config. On a fresh install (no `~/.local/state/bloom/settings.json` yet), the welcome notification offers **Try it now** and **Copy setup**; the Settings card's **Trigger** row generates the same setup block at any time. The optional steps below are yours to add.
+The interactive installer offers a bar section for the Bloom icon (the default is left, where Omarchy normally puts workspaces). Bloom never edits your own Hyprland files. On a fresh install (no `~/.local/state/bloom/settings.json` yet), the welcome notification offers **Try it now** and **Copy setup** (the one include line below); the Settings card offers the same **Copy** while the line is missing. The optional steps below are yours to add.
 
 ### Trigger (keybinding and/or gesture)
 
-Copy setup asynchronously checks `hyprctl -j devices` and `binds` (three-second timeouts) and builds one commented Lua block. On a device named touchpad/trackpad it includes an **active** 3-finger swipe-up gesture (with a `remove if 3-finger swipe up is already used` comment; gesture conflicts cannot be queried). It binds `SUPER + mouse:274` (middle click), unless that is bound to something other than Bloom: then the first free of `SUPER + ALT + mouse:274` and `SUPER + CTRL + mouse:274`. If none is free, or the bindings cannot be read, it leaves a comment asking you to choose. The two blur layer rules are included. Bloom never edits your config: paste the block into `~/.config/hypr/bindings.lua` and run `hyprctl reload`.
-
-Example generated block with a touchpad and `SUPER + mouse:274` free (without a touchpad the gesture lines are omitted):
+**Recommended: add one line, then pick in Settings.** Add this to `~/.config/hypr/bindings.lua` once (Settings shows it with a **Copy** button until Bloom sees it in your config; Copy setup in the welcome notification copies the same text):
 
 ```lua
--- Bloom setup: paste into ~/.config/hypr/bindings.lua, then run hyprctl reload.
--- remove if 3-finger swipe up is already used
+pcall(dofile, (os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")) .. "/hypr/bloom-triggers.lua")
+```
+
+Run `hyprctl reload` (or log in again) once. From then on open Settings and pick a **Gesture** (Off, 3↑, 4↑: three or four fingers swiping up; only shown when Hyprland reports a touchpad) and/or a **Mouse** shortcut (Off, Super+Mid, Super+Alt+Mid). The line is a no-op while the file is missing, so it is safe to add before choosing anything.
+
+- Bloom writes only `~/.config/hypr/bloom-triggers.lua` (or under `$XDG_CONFIG_HOME`), and only after you pick something. It never edits `bindings.lua` or any other file of yours; it only reads `~/.config/hypr/*.lua` to see whether the line is there and whether you already defined a Bloom trigger yourself.
+- **Applies live:** adding a gesture or a mouse shortcut, and switching between gestures, work at once without a reload. The choice is saved only after Hyprland accepted it (for example a gesture that another gesture shadows is refused, and the previous one is put back). Every change is also written to `bloom-triggers.lua`, so it survives reloads and restarts.
+- **Needs a reload:** removing or replacing the mouse shortcut live happens only when it is provably safe: a fresh `hyprctl -j binds` read must show exactly one bind on that combo and it must be Bloom's (description `Bloom (managed)`). Otherwise (a duplicate, your own bind on the same combo, an unreadable list) nothing is removed and Settings says `Saved. The old shortcut stays until the next hyprctl reload`. The same applies to an old gesture Bloom cannot prove it registered (for example after a reload). Bloom never runs `hyprctl reload` itself. A tiny race remains: Hyprland offers no atomic check-and-remove, so a bind you add in the few milliseconds between Bloom's check and its removal would be removed with it.
+- A combo already bound to something else is dimmed and reads **In use**; a pick that would collide is refused with a toast.
+- A trigger you already defined in `bindings.lua` (a Bloom `o.bind` line, or a `hl.gesture` on one line that runs the toggle) is shown as the current choice and is never touched; to turn it off, remove it there. The card then notes `Bloom trigger also defined in bindings.lua`.
+- The same file also holds the two blur layer rules (see **Blur**), so they are installed on your first pick.
+
+IPC: `gesture off|3up|4up` and `mouse off|super-middle|super-alt-middle` do the same as the Settings rows (an error string is returned when the line is missing, the combo is in use, there is no touchpad, or a previous change is still applying). `status` reports `gesture`, `mouse` (what Settings shows), `gestureSaved`, `mouseSaved`, `triggersFile` (`missing`, `managed` or `included`), `triggerState` (`unknown`, `fresh` or `included`) and `triggerManual`.
+
+**Manual alternative.** If you prefer to write the lines yourself, put them in `bindings.lua` and run `hyprctl reload`. Use either this or the Settings rows for a given trigger, not both (a gesture defined twice is refused by Hyprland):
+
+```lua
+-- 3-finger swipe up (remove if that gesture is already used)
 hl.gesture({ fingers = 3, direction = "up", action = function()
   hl.exec_cmd("omarchy-shell io.github.chrisdavila7.bloom toggle")
 end })
+-- middle click with Super; the description must start with "Bloom" so Settings can recognise it
 o.bind("SUPER + mouse:274", "Bloom", "omarchy-shell io.github.chrisdavila7.bloom toggle")
-hl.layer_rule({ match = { namespace = "^bloom$" }, blur = true, ignore_alpha = 0.2, no_anim = true, animation = "none" })
-hl.layer_rule({ match = { namespace = "^bloom-veil$" }, no_anim = true, animation = "none" })
 ```
 
-The welcome action and Settings Trigger button call the same generator. The Trigger row shows the detected binding, for example **Super + Middle ✓**. Hyprland reports Lua binds as dispatcher `__lua` with an opaque numeric argument, so Bloom recognises its bind only by its description starting with the exact, case-sensitive word `Bloom` (as in the block above); a plain `exec` bind of the toggle command is recognised directly. Otherwise the row shows **Gesture or script** once the `toggle` IPC has been called (persisted), or **Not set**. Gestures cannot be queried. Detection refreshes on startup, Settings open, Copy setup and compositor config reload.
+Hyprland reports Lua binds as dispatcher `__lua` with an opaque argument, so Bloom recognises a bind of yours only by a description starting with the case-sensitive word `Bloom` (its own managed bind is `Bloom (managed)`), or a plain `exec` bind of the toggle command. Gestures cannot be queried, so only a one-line `hl.gesture` that runs the toggle in `bindings.lua` is detected. Detection refreshes on startup, Settings open and after each pick.
 
 `bin/bloom-toggle` runs the same command if you prefer a script path. If Bloom is not installed or enabled (the IPC target is missing) it prints a one-line explanation on stderr and exits 1; when run without a terminal (a key binding) it also sends one desktop notification per boot.
 
@@ -94,7 +107,9 @@ Run as `omarchy-shell io.github.chrisdavila7.bloom <function> [arg]`.
 | `theme` | `neutral` or `omarchy` | Set the theme; returns the new value, or an error string. |
 | `hints` | `on` or `off` | Turn the first-run hints on (resets all learned actions and hint counts) or off; returns the new value, or an error string. |
 | `pinned` | `auto`, `3`, `5` or `10` | Set the pinned workspace count; returns the new value, or an error string. |
-| `status` | none | JSON: `pinned`, `pinnedCount` (resolved), `pinnedSource` (`setting`, `bar` or `default`), `barWorkspaces` (count read from the bar entry, or null), `support` (`ok`, `unsupported`, `unknown`, `pending`), `supportReason`, `unsupportedNoticeFor`, `version`, `open`, `shown`, `pending`, `layout`, `theme`, `hints`, `hintOpens` (legacy open counter), `learned`, `hintShows`, `ipcTriggerSeen`, `triggerStatus`, `touchpad` (true/false/null), `triggerDetection` (last bind evidence or null), `reducedMotion`, `hypr` (the resolved Hyprland look, see **Follows your Hyprland look**). |
+| `status` | none | JSON: `pinned`, `pinnedCount` (resolved), `pinnedSource` (`setting`, `bar` or `default`), `barWorkspaces` (count read from the bar entry, or null), `support` (`ok`, `unsupported`, `unknown`, `pending`), `supportReason`, `unsupportedNoticeFor`, `version`, `open`, `shown`, `pending`, `layout`, `theme`, `hints`, `hintOpens` (legacy open counter), `learned`, `hintShows`, `ipcTriggerSeen`, `gesture`, `mouse`, `gestureSaved`, `mouseSaved`, `triggersFile`, `triggerState`, `triggerManual`, `triggerApplying`, `triggerStatus`, `touchpad` (true/false/null), `triggerDetection` (last bind evidence or null), `reducedMotion`, `hypr` (the resolved Hyprland look, see **Follows your Hyprland look**). |
+| `gesture` | `off`, `3up` or `4up` | Choose the touchpad gesture (needs the include line; applied live where safe). Returns the name, or `error: <reason>`. |
+| `mouse` | `off`, `super-middle` or `super-alt-middle` | Choose the mouse shortcut. Same rules. |
 | `reloadLook` | none | Re-read Hyprland's look now (it is read at start, after every config reload and in the background after each open; a live `hyprctl eval` sends no reload event). Returns `ok`. |
 
 ## Settings
@@ -105,10 +120,10 @@ Stored in `~/.local/state/bloom/settings.json`:
 { "layout": "bloom", "theme": "omarchy", "hints": true, "hintOpens": 0,
   "learned": { "switch": false, "move": false, "place": false, "well": false },
   "hintShows": { "switch": 0, "move": 0, "place": 0, "well": 0 }, "ipcTriggerSeen": false,
-  "pinned": "auto", "unsupportedNoticeFor": "" }
+  "pinned": "auto", "gesture": null, "mouse": null, "unsupportedNoticeFor": "" }
 ```
 
-Each key and each action entry is validated independently. Layout defaults to `bloom`, theme to `omarchy`, hints to true. Only a missing settings file starts fresh onboarding. Existing files (including malformed JSON) default missing/invalid learned entries to true and counts to eight; explicit valid progress is preserved. Fresh installs start false/zero. `ipcTriggerSeen` defaults false and is set by `toggle` IPC. `pinned` (`auto`, 3, 5 or 10; default `auto`) and `unsupportedNoticeFor` (the Bloom version the unsupported-setup notification was shown for; default empty) are validated independently.
+Each key and each action entry is validated independently. Layout defaults to `bloom`, theme to `omarchy`, hints to true. Only a missing settings file starts fresh onboarding. Existing files (including malformed JSON) default missing/invalid learned entries to true and counts to eight; explicit valid progress is preserved. Fresh installs start false/zero. `ipcTriggerSeen` defaults false and is set by `toggle` IPC. `gesture` (`off`, `3up`, `4up`) and `mouse` (`off`, `super-middle`, `super-alt-middle`) are `null` until you pick something, then Settings shows what your own `bindings.lua` provide; `pinned` (`auto`, 3, 5 or 10; default `auto`) and `unsupportedNoticeFor` (the Bloom version the unsupported-setup notification was shown for; default empty) are validated independently.
 
 Hints retire as you learn each action: at rest **Hover to peek / Click to switch** until you click-switch; over a workspace that has windows **Drag a window / to move it** until a completed drag-move; while you are dragging and the pointer is over a workspace whose windows accept side-by-side placement (not yet over a window) a secondary line **or on a window** under `Move to <n>` (or `Cancel`) until one placement succeeds (once over a window the well shows the real `Place left` / `Place right`); and, after switching is learned, at radial rest **Centre / new workspace** until the well was used. Each hint counts at most once per open and stops after eight such opens. An existing settings file without the new keys counts as everything learned; a missing file starts unlearned. Hints On (Settings, or `hints on`) resets all progress; Off hides hints. `hintOpens` remains a compatibility counter.
 
@@ -137,11 +152,14 @@ Bloom follows Omarchy's own switch (`omarchy toggle animations off`, i.e. Hyprla
 omarchy plugin remove io.github.chrisdavila7.bloom
 ```
 
-Removing or disabling the plugin (`omarchy plugin remove` / `disable`) also drops its bar icon entry from the bar layout. Then delete the bind, gesture and layer rules you added (a leftover binding that runs `bin/bloom-toggle` now explains itself instead of failing silently), run `hyprctl reload`, and remove saved settings:
+Removing or disabling the plugin (`omarchy plugin remove` / `disable`) also drops its bar icon entry from the bar layout. Then delete the include line from `~/.config/hypr/bindings.lua`, plus any bind, gesture or layer rule you wrote yourself (a leftover binding that runs `bin/bloom-toggle` explains itself instead of failing silently), and run `hyprctl reload`. If you picked triggers in Settings, also delete the file Bloom wrote, and remove saved settings:
 
 ```sh
+rm -f ~/.config/hypr/bloom-triggers.lua
 rm -rf ~/.local/state/bloom
 ```
+
+Until the reload, a gesture or mouse shortcut you picked in Settings keeps running `bin/bloom-toggle`, which now explains that Bloom is not installed.
 
 ## Dependencies and licenses
 
