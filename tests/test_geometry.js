@@ -1,9 +1,9 @@
 // node test_geometry.js  -- polar hit-testing vs drawn wedges, fixed spans + edge-flip
 const fs = require('fs'), path = require('path'), vm = require('vm')
 const src = fs.readFileSync(path.join(__dirname, '../Geometry.js'), 'utf8').replace(/^\.pragma.*$/m, '')
-const G = {}; vm.runInNewContext(src + ';this.G={fullArc,ringScale,ringExtent,hubClamp,area,arcGap,layout,petalAt,drawnIndexAt,petalPath,seamPath,cardPlace,rectClearance,chipSlots,chipHit,wrap}', G)
+const G = {}; vm.runInNewContext(src + ';this.G={fullArc,ringScale,ringExtent,hubClamp,area,arcGap,layout,petalAt,drawnIndexAt,petalPath,seamPath,cardPlace,rectClearance,chipSlots,chipHit,wrap,wellRadius,wellAt,itemKind}', G)
 const g = G.G
-const T = { innerR: 40, outerR: 92, hoverGrow: 6, maxScale: 1.7, hitSlop: 4, minPetalAngle: 0.42, driftMax: 3,
+const T = { innerR: 40, outerR: 92, hoverGrow: 6, maxScale: 1.7, hitSlop: 4, wellGap: 2, minPetalAngle: 0.42, driftMax: 3,
             edgeMargin: 8, chipSize: 34, chipGap: 6, chipMaxSpanDeg: 150, chipRowStep: 44, chipEdgeGap: 7, railWidth: 40 }
 const W = 1280, H = 800
 const A0 = g.area(W, H)
@@ -167,7 +167,7 @@ for (const p of lay) { const d = g.petalPath(100, 100, p.ri, p.ro, p.a0, p.a1, 2
 
 // ---- settings card placement (ring never rotates) -------------------------------------------------------
 {
-  const cw = [207, 240], ch = 76, GAP = 10, M = 12
+  const cw = [207, 240], ch = 140, GAP = 10, M = 12
   const spots2 = Object.assign({}, spots, { edgeTop: [640, 30], edgeLeft: [30, 400], edgeRight: [1250, 400], edgeBottom: [640, 770], nearTL: [60, 60], nearBR: [1220, 740], nearTR: [1210, 90], nearBL: [80, 720] })
   const pos = Object.entries(spots2).map(([k, v]) => [k, v[0], v[1]])
   for (let x = 4; x <= 1276; x += 64) for (let y = 4; y <= 796; y += 64) pos.push([`grid${x},${y}`, x, y])
@@ -215,7 +215,7 @@ for (const p of lay) { const d = g.petalPath(100, 100, p.ri, p.ro, p.a0, p.a1, 2
 // ---- reserved areas (Omarchy's bar): everything stays inside the USABLE area (screen minus reserved insets), margin inside it
 {
   const insets = { 'left bar 48': [48, 0, 0, 0], 'left 36': [36, 0, 0, 0], 'top bar 30': [0, 30, 0, 0], 'left+top': [48, 30, 0, 0], 'right+bottom': [0, 0, 40, 28], 'all four': [36, 24, 36, 24] }
-  const M = T.edgeMargin, cw = [207, 240], ch = 76, GAP = 10, CM = 12
+  const M = T.edgeMargin, cw = [207, 240], ch = 140, GAP = 10, CM = 12
   let n = 0, bad = 0
   const chk = (c, msg) => { n++; ok(c, msg) }
   for (const [iname, res] of Object.entries(insets)) {
@@ -258,5 +258,27 @@ for (const p of lay) { const d = g.petalPath(100, 100, p.ri, p.ro, p.a0, p.a1, 2
   { const A = g.area(W, H, null); ok(A.x0 === 0 && A.y1 === H, 'no reserved info = full screen')
     const B = g.area(W, H, [-5, 'x', undefined, NaN]); ok(B.x0 === 0 && B.y0 === 0 && B.x1 === W && B.y1 === H, 'invalid insets ignored') }
   console.log(`reserved areas: ${n} checks over ${Object.keys(insets).length} inset sets, ${fails} total failures`)
+}
+
+// centre well: radius = drawn well (innerR*k - wellGap); the petals win the few px where hit zones overlap
+for (const n of [6, 7, 9, 12]) {
+  const K = g.ringScale(n, T), arc = g.fullArc(), wr = T.innerR * K - T.wellGap
+  ok(Math.abs(g.wellRadius(T, K) - wr) < 1e-12, `n=${n} well radius is the drawn radius`)
+  ok(g.itemKind(0, 0, n, arc, T, K).kind === 'well', `n=${n} centre is the well`)
+  ok(g.itemKind(wr, 1, n, arc, T, K).kind === 'well' || g.petalAt(wr, 1, n, arc, T, K) >= 0, `n=${n} well edge`)
+  ok(g.wellAt(wr, T, K) && !g.wellAt(wr + 0.01, T, K), `n=${n} well hit ends exactly at the well radius`)
+  for (let a = -Math.PI; a < Math.PI; a += 0.013) {
+    for (let r = 0; r <= T.outerR * K + 10; r += 0.25) {
+      const h = g.itemKind(r, a, n, arc, T, K), p = g.petalAt(r, a, n, arc, T, K)
+      ok((h.kind === 'petal') === (p >= 0), `n=${n} r=${r} petal wins`)
+      ok(!(h.kind === 'well' && p >= 0), `n=${n} r=${r} never both`)
+      if (r <= T.innerR * K - T.hitSlop - 1e-9) ok(h.kind === 'well', `n=${n} r=${r} below the petal inner edge is the well`)
+      if (r > wr && p < 0) ok(h.kind === 'none', `n=${n} r=${r} gap outside well and petals is none`)
+    }
+  }
+  // the petal inner edge (drawn at innerR*k) is petal territory; just inside the well radius, away from the overlap zone, is well
+  ok(g.itemKind(T.innerR * K + 0.5, -Math.PI / 2 + 0.1, n, arc, T, K).kind === 'petal', `n=${n} petal inner edge is a petal`)
+  ok(g.itemKind(wr - 3, -Math.PI / 2 + 0.1, n, arc, T, K).kind === 'well', `n=${n} just inside the well is the well`)
+  ok(g.itemKind(T.innerR * K - T.hitSlop, -Math.PI / 2 + 0.1, n, arc, T, K).kind === 'petal', `n=${n} overlap px: petal wins`)
 }
 console.log(`${checks} checks, ${fails} failures`); process.exit(fails ? 1 : 0)

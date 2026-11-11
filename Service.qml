@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Shapes
-import QtQuick.Effects
 import Quickshell
 import Quickshell.Io
 import Quickshell.Hyprland
@@ -17,66 +16,62 @@ Item {
     property var shell: null
     property var manifest: null
 
-    // One petal's curved glass band: one band per chip arc, growing out of the petal spawn point with progress p
-    // (same radial/angular/scale/fade mapping as the chips, so rail and chips move as one unit).
-    // Faint grayscale app icon behind a workspace number. Two image slots crossfade when the source changes;
-    // one MultiEffect on the whole item (cheap, no per-frame rebinding). Empty/unknown class -> nothing.
-    component AppMark: Item {
-        id: am
-        property string cls: ""
-        property real size: 40
-        property real fadeMs: 180
-        readonly property string src: {
-            DesktopEntries.applications.values
-            const e = cls ? DesktopEntries.heuristicLookup(cls) : null
-            return e && e.icon ? Quickshell.iconPath(e.icon, true) : ""
+    // Context text (the living well / the vertical caption pill): up to two lines, crossfaded when it changes.
+    // Two slots alternate: the incoming text is written to the hidden slot and the slots swap opacity.
+    component CtxSlot: Column {
+        id: sl
+        property string p: ""
+        property string s: ""
+        property bool strong: false                // the second line is the key value (e.g. the destination number): bigger, full strength
+        property bool hint: false                  // first-run hint: brighter text (it sits on the plain well, often over a light wallpaper)
+        property bool on: false
+        property real maxW: 64
+        anchors.centerIn: parent
+        spacing: 1
+        width: maxW
+        opacity: on && (p !== "" || s !== "") ? 1 : 0
+        visible: opacity > 0.005
+        Behavior on opacity { NumberAnimation { duration: root.fdur(root.th.wellTextMs); easing.type: Easing.OutCubic } }
+        Text {
+            visible: sl.p !== ""
+            width: parent.width; horizontalAlignment: Text.AlignHCenter
+            text: sl.p; fontSizeMode: Text.HorizontalFit; minimumPixelSize: root.th.wellMinPx; elide: Text.ElideRight; textFormat: Text.PlainText
+            color: root.th.text; opacity: sl.hint ? root.th.hintPrimaryAlpha : 1
+            font.family: root.th.font; font.pixelSize: root.th.wellPrimaryPx; font.weight: Font.Medium
+            style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, sl.hint ? root.th.hintShadowText : root.th.wellShadowText)
         }
-        property string srcA: ""
-        property string srcB: ""
+        Text {
+            visible: sl.s !== ""
+            width: parent.width; horizontalAlignment: Text.AlignHCenter
+            text: sl.s; fontSizeMode: Text.HorizontalFit; minimumPixelSize: root.th.wellMinPx; elide: Text.ElideRight; textFormat: Text.PlainText
+            color: root.th.text; opacity: sl.strong ? 1 : sl.hint ? root.th.hintSecondaryAlpha : root.th.wellSecondaryAlpha
+            font.family: root.th.font; font.pixelSize: sl.strong ? root.th.wellStrongPx : sl.hint ? root.th.hintSecondaryPx : root.th.wellSecondaryPx; font.weight: sl.strong ? Font.Medium : Font.Normal
+            style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, sl.hint ? root.th.hintShadowText : root.th.wellShadowText)
+        }
+    }
+    component CtxLabel: Item {
+        id: cl
+        property string primary: ""
+        property string secondary: ""
+        property bool strong: false
+        property bool hint: false
+        property real maxW: 64
+        readonly property string key: primary + "\n" + secondary + "\n" + strong + "\n" + hint
+        property string pA: ""
+        property string sA: ""
+        property bool tA: false
+        property bool hA: false
+        property string pB: ""
+        property string sB: ""
+        property bool tB: false
+        property bool hB: false
         property bool useA: true
-        Component.onCompleted: srcA = src
-        onSrcChanged: { if (useA) { srcB = src; useA = false } else { srcA = src; useA = true } }
-        width: size; height: size
-        visible: srcA !== "" || srcB !== ""
-        layer.enabled: visible
-        // grayscale + a radial feather: the icon's own tile (square / rounded square background) fades to nothing at its
-        // edge, so the mark reads as a soft emblem on the glass rather than a tile
-        layer.effect: MultiEffect { saturation: -1.0; maskEnabled: true; maskSource: featherMask; maskThresholdMin: 0.0; maskSpreadAtMin: 0.0 }
-        Item {
-            id: featherMask
-            anchors.fill: parent; visible: false; layer.enabled: true
-            Shape {
-                anchors.fill: parent
-                preferredRendererType: Shape.CurveRenderer
-                ShapePath {
-                    strokeWidth: -1
-                    fillGradient: RadialGradient {
-                        centerX: am.size / 2; centerY: am.size / 2; focalX: centerX; focalY: centerY
-                        centerRadius: am.size / 2
-                        GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 1) }
-                        GradientStop { position: 0.34; color: Qt.rgba(1, 1, 1, 1) }
-                        GradientStop { position: 0.46; color: Qt.rgba(1, 1, 1, 0.70) }
-                        GradientStop { position: 0.56; color: Qt.rgba(1, 1, 1, 0.32) }
-                        GradientStop { position: 0.64; color: Qt.rgba(1, 1, 1, 0.10) }
-                        GradientStop { position: 0.72; color: Qt.rgba(1, 1, 1, 0) }
-                        GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, 0) }
-                    }
-                    PathSvg { path: "M0 0 H" + am.size + " V" + am.size + " H0 Z" }
-                }
-            }
+        Component.onCompleted: { pA = primary; sA = secondary; tA = strong; hA = hint }
+        onKeyChanged: {
+            if (useA) { pB = primary; sB = secondary; tB = strong; hB = hint; useA = false } else { pA = primary; sA = secondary; tA = strong; hA = hint; useA = true }
         }
-        Image {
-            anchors.fill: parent; fillMode: Image.PreserveAspectFit; smooth: true; asynchronous: true
-            sourceSize: Qt.size(am.size * 2, am.size * 2); source: am.srcA
-            opacity: am.useA && am.srcA !== "" ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: root.dur(am.fadeMs); easing.type: Easing.OutCubic } }
-        }
-        Image {
-            anchors.fill: parent; fillMode: Image.PreserveAspectFit; smooth: true; asynchronous: true
-            sourceSize: Qt.size(am.size * 2, am.size * 2); source: am.srcB
-            opacity: !am.useA && am.srcB !== "" ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: root.dur(am.fadeMs); easing.type: Easing.OutCubic } }
-        }
+        CtxSlot { p: cl.pA; s: cl.sA; strong: cl.tA; hint: cl.hA; on: cl.useA; maxW: cl.maxW }
+        CtxSlot { p: cl.pB; s: cl.sB; strong: cl.tB; hint: cl.hB; on: !cl.useA; maxW: cl.maxW }
     }
 
     component RailArc: Item {
@@ -255,18 +250,48 @@ Item {
         readonly property int themeMs: 180         // Theme setting colour crossfade, OutCubic
         readonly property color errorText: "#e08a84"   // error red (reserved; no error toast yet)
         readonly property real glassOccupied: 0.66
-        readonly property real glassEmpty: 0.50
+        readonly property real glassEmpty: 0.66       // = glassOccupied: backdrop-independent (a lower alpha reads lighter over a light wallpaper)
+        readonly property real emptyShade: 0.05       // empty petals / slots: glass base darker by ~13/255 per channel, flat (no depth light)
         readonly property real glassHover: 0.74
         // depth light: smooth overlay on each petal/slot glass; lighter toward the outer edge, darker toward the well
         // (vertical: lighter on the centre-facing side, where the rim catch and chips live; darker on the screen side)
         readonly property real depthLightTop: 0.05    // white alpha at the outer edge
         readonly property real depthShadeInner: 0.07  // black alpha at the inner edge
-        // app watermark: the workspace's main app icon, grayscale, behind the number
-        readonly property real watermarkAlpha: 0.07
-        readonly property real watermarkHoverAdd: 0.02
-        readonly property real watermarkScale: 0.75   // bloom: icon size as a fraction of the petal's radial depth
-        readonly property real colWatermarkPx: 28     // vertical: icon size
-        readonly property int watermarkFadeMs: 180    // crossfade when the main app changes
+        // accent signature: the current workspace's glass takes a low-strength wash of the theme accent, heavier toward the
+        // outer edge (same ramp as the depth light); crossfades with the Theme setting because accent is a colour property
+        readonly property real curWashOuter: 0.32     // accent alpha at the outer edge of the current petal / slot
+        readonly property real curWashInner: 0.12     // ... at the inner edge (toward the well / the screen side)
+        // living well: context text in the bloom's centre (and the vertical layout's caption pill)
+        readonly property int wellPrimaryPx: 12
+        readonly property int wellSecondaryPx: 10
+        readonly property int wellStrongPx: 15         // a second line that is the key value (the destination number)
+        readonly property real wellSecondaryAlpha: 0.6
+        readonly property real wellShadowText: 0.40    // 1 px dark drop under the context text (legibility over bright wallpaper)
+        readonly property real hintPrimaryAlpha: 0.95  // first-run hint text: brighter than the hover text, it has no extra fill behind it
+        readonly property real hintSecondaryAlpha: 0.8
+        readonly property int hintSecondaryPx: 11
+        readonly property real hintShadowText: 0.5
+        readonly property real wellTextMaxW: 72        // px: text shrinks (down to wellMinPx), then elides, to fit inside the well
+        readonly property int wellMinPx: 8
+        readonly property int wellTextMs: 120          // crossfade between texts
+        // centre well = New workspace: hover shows a light '+' (two rounded strokes) and a small caption on a faint glass lift
+        readonly property real plusLen: 14
+        readonly property real plusThick: 1.7
+        readonly property real plusAlpha: 0.8
+        readonly property real plusCapPx: 9
+        readonly property real plusCapAlpha: 0.7
+        readonly property real wellLiftAlpha: 0.13     // white lift on the well glass while hovered (light, not an outline)
+        readonly property real wellDropAlpha: 0.30     // accent wash on the well while a dragged window is over it
+        readonly property real wellPress: 0.96         // well scale while pressed
+        readonly property int hintMaxOpens: 5          // first-run hints show during this many opens
+        readonly property real captionW: 92            // vertical caption pill
+        readonly property real captionH: 38
+        readonly property real captionGap: 6           // pill to the column
+        readonly property real captionRadius: 12
+        readonly property real pipSize: 4              // window-count pips under the number (bloom)
+        readonly property real pipGap: 3
+        readonly property real pipAlpha: 0.75
+        readonly property int pipMax: 4                // more windows than this still show this many
         readonly property int settingsGlyphPx: 17     // bloom Settings petal glyph
         readonly property real gearFallbackScale: 1.7 // the plain U+2699 gear is ~60% of the cog's visual size
         readonly property real hoverLift: 0.11     // lightening of the glass tint on hover
@@ -339,7 +364,7 @@ Item {
         readonly property real colPress: 0.97      // label scale while pressed
         readonly property int colPressMs: 160
         readonly property int colEmptyMs: 140      // empty slots (opacity 0.5) fade over this
-        readonly property real colEmptyAlpha: 0.5
+        readonly property real colEmptyAlpha: 0.45
         readonly property real colTickInset: 6.0
         readonly property real chipRowPitch: 42    // vertical step of wrapped chip rows
         readonly property int chipMaxCols: 8       // widest chip row
@@ -451,18 +476,64 @@ Item {
         rimY = py
         morphAnim.stop(); morphAnim.from = vK; morphAnim.to = vert ? 1 : 0; morphAnim.start()
     }
+    // Hints setting (first-run hints in the well / caption): settings.json keys "hints" (bool, default true) and
+    // "hintOpens" (int: how many opens have shown hints). Hints show while hints is on and hintOpens < th.hintMaxOpens.
+    property bool hintsOn: true
+    property int hintOpens: 0
+    property bool hintActive: false        // this open shows hints
+    property int hintVariant: 0            // 0: 'Hover to peek' / 'Click to switch', 1: 'Drag a window' / 'to move it', 2 (bloom only): 'Centre' / 'new workspace'
+    function setHints(on) {
+        if (on !== true && on !== false) return false
+        if (on !== hintsOn || (on && hintOpens !== 0)) {
+            hintsOn = on
+            if (on) { hintOpens = 0; if (shown && active) { hintVariant = 0; hintActive = true } }
+            else hintActive = false
+            persistSettings()
+        }
+        return true
+    }
+    function beginHints() {
+        hintActive = hintsOn && hintOpens < th.hintMaxOpens
+        if (hintActive) { hintVariant = hintOpens % (lm === "vertical" ? 2 : 3); hintOpens += 1; persistSettings() }
+    }
     function persistSettings() { settingsTimer.restart() }
     Timer { id: settingsTimer; interval: th.settingsDebounceMs; onTriggered: root.writeSettings() }
     function writeSettings() {
-        Quickshell.execDetached(["sh", "-c", 'mkdir -p "$1" && printf "%s\\n" "$2" > "$3.tmp" && mv "$3.tmp" "$3"', "sh", settingsDir, JSON.stringify({ layout: layoutMode, theme: themeMode }), settingsPath])
+        Quickshell.execDetached(["sh", "-c", 'mkdir -p "$1" && printf "%s\\n" "$2" > "$3.tmp" && mv "$3.tmp" "$3"', "sh", settingsDir, JSON.stringify({ layout: layoutMode, theme: themeMode, hints: hintsOn, hintOpens: hintOpens }), settingsPath])
     }
     FileView {
         id: settingsFile
         path: root.settingsPath
         printErrors: false
         onLoaded: {
-            try { const o = JSON.parse(text()); if (root.validTheme(o.theme)) root.themeMode = o.theme; if (root.validLayout(o.layout)) { root.layoutMode = o.layout; root.applyLayout() } } catch (e) { console.warn("Bloom: settings.json: " + e) }
+            try {
+                const o = JSON.parse(text())
+                if (root.validTheme(o.theme)) root.themeMode = o.theme
+                if (root.validLayout(o.layout)) { root.layoutMode = o.layout; root.applyLayout() }
+                if (typeof o.hints === "boolean") root.hintsOn = o.hints
+                if (Number.isInteger(o.hintOpens) && o.hintOpens >= 0) root.hintOpens = o.hintOpens
+            } catch (e) { console.warn("Bloom: settings.json: " + e) }
         }
+        // No settings file at all = a fresh install: say hello once (the file written below makes it never repeat)
+        onLoadFailed: function (error) { if (error === FileViewError.FileNotFound) root.welcome() }
+    }
+    // ---- trigger snippet + one-time welcome (Bloom never edits the user's config)
+    readonly property string triggerSnippet: 'o.bind("SUPER + mouse:274", "Bloom", "omarchy-shell io.github.chrisdavila7.bloom toggle")'
+    function copySnippet() {
+        Quickshell.execDetached(["wl-copy", triggerSnippet])
+        toast("Copied. Paste into ~/.config/hypr/bindings.lua")
+    }
+    function welcome() {
+        writeSettings()
+        welcomeProc.running = true
+    }
+    // notify-send with an action blocks (--wait) and prints the chosen action's name; the daemon advertises 'actions'
+    Process {
+        id: welcomeProc
+        command: ["notify-send", "-a", "Bloom", "--action=copy=Copy keybinding", "--wait", "Bloom is installed",
+                  "Add a trigger to open it, e.g. SUPER + Middle-click. See the README or use the snippet action."]
+        stdout: StdioCollector { id: welcomeOut }
+        onExited: function () { if (welcomeOut.text.trim() === "copy") root.copySnippet() }
     }
     Component.onCompleted: { Quickshell.execDetached(["mkdir", "-p", root.settingsDir]); glyphProc.running = true }
     Component.onDestruction: if (settingsTimer.running) { settingsTimer.stop(); writeSettings() }
@@ -505,18 +576,19 @@ Item {
     property bool inputReady: false
 
     property var frozen: []
-    property var wsApp: ({})              // workspace id -> class of its main app
-    property string wsAppSig: ""
     property int currentWs: 1
     property var windows: []             // [{address,ws,title,cls,floating,fullscreen,grouped}]
     property var modes: ({})
     property var usedIds: []
+    property var busyIds: []             // workspaces Hyprland reports with windows (any monitor)
     property var overrides: ({})         // optimistic moves: address -> {ws, until}
     readonly property int count: frozen.length + 1
 
     property int hovered: -1
     property int revealed: -1
     property int pressedIdx: -1
+    property bool hoverWell: false          // pointer over the centre well (bloom): click = new workspace, drop = move there
+    property bool pressedWell: false
     property int pulse: -1
     property bool chipsOpen: false
     property int hoverChip: -1
@@ -701,6 +773,47 @@ Item {
         return false
     }
 
+    // ---- context text: what the living well (bloom) / caption pill (vertical) says right now.
+    // Priority: dragging (the verb the release will perform, from dropPlan) > hovered item > first-run hint > nothing (plain glass).
+    function wsName(id) { return vert ? wsLabel(id) : String(id) }
+    function appName(cls) {
+        const e = cls ? DesktopEntries.heuristicLookup(cls) : null
+        if (e && e.name) return e.name
+        const c = String(cls || "").split(".").pop()
+        return c.charAt(0).toUpperCase() + c.slice(1)
+    }
+    readonly property var ctx: {
+        if (flying && dropSuccess) return { p: "Moving\u2026", s: "", kind: "drag" }
+        if (dragging && dropInfo) {
+            const d = dropInfo
+            if (d.well) return { p: "New workspace", s: "\u2192 " + d.dest, strong: true, kind: "drag" }
+            if (d.success && d.placing) return { p: d.side === "l" ? "Place left" : "Place right", s: appName(chipList.get(d.idx).cls), kind: "drag" }
+            if (d.success) return { p: "Move to", s: wsName(d.dest), strong: true, kind: "drag" }
+            return { p: "Cancel", s: "", kind: "drag" }
+        }
+        // hovering an item or the well: the item itself says what it is (number, pips, '+'), so the well stays plain
+        if (hintActive && hovered < 0 && !hoverWell && !settingsOpen) {
+            if (hintVariant === 0) return { p: "Hover to peek", s: "Click to switch", kind: "hint" }
+            if (hintVariant === 1) return { p: "Drag a window", s: "to move it", kind: "hint" }
+            return { p: "Centre", s: "new workspace", kind: "hint" }
+        }
+        return { p: "", s: "", kind: "rest" }
+    }
+    // New workspace id: the lowest number above the persistent ones that is not shown in the ring and has no windows
+    // (the original Bloom '+' rule). Never a special workspace (ids are > 0 and only plain numbers are considered).
+    function newWsId() {
+        const busy = {}
+        for (const id of frozen) busy[id] = true
+        for (const w of windows) busy[w.ws] = true
+        for (const id of busyIds) busy[id] = true
+        for (let i = persistentWorkspaces + 1; i < 1000; i++) if (!busy[i]) return i
+        return -1
+    }
+    function joinWs(id) {
+        if (frozen.includes(id)) return
+        const ids = frozen.slice(); ids.push(id); ids.sort((a, b) => a - b); frozen = ids
+    }
+
     // ---------------------------------------------------------- Hyprland data
     function currentOf(mon) {
         return mon && mon.activeWorkspace ? mon.activeWorkspace.id : currentWs
@@ -719,7 +832,7 @@ Item {
             if (!ws || ws.id <= 0 || String(ws.name).startsWith("special:")) continue
             list.push({ address: o.address, ws: ws.id, title: o.title || "", cls: o.class || "",
                         floating: !!o.floating, fullscreen: !!o.fullscreen,
-                        grouped: !!(o.grouped && o.grouped.length), fh: o.focusHistoryID !== undefined ? o.focusHistoryID : -1, x: o.at ? o.at[0] : 0, y: o.at ? o.at[1] : 0 })
+                        grouped: !!(o.grouped && o.grouped.length), x: o.at ? o.at[0] : 0, y: o.at ? o.at[1] : 0 })
         }
         list.sort((a, b) => a.ws - b.ws || a.x - b.x || a.y - b.y || (a.address < b.address ? -1 : 1))
         // optimistic moves stay applied until Hyprland confirms or they expire
@@ -732,37 +845,16 @@ Item {
             else { delete ov[w.address]; toast("Move didn't apply") }
         }
         overrides = ov
-        const nm = {}, used = []
+        const nm = {}, used = [], busy = []
         for (const w of Hyprland.workspaces.values) {
             nm[String(w.id)] = (w.lastIpcObject && w.lastIpcObject.tiledLayout) || "dwindle"
-            if (w.id > 0) used.push(w.id)
+            if (w.id > 0) { used.push(w.id); if (w.lastIpcObject && w.lastIpcObject.windows > 0) busy.push(w.id) }
         }
-        modes = nm; usedIds = used
-        updateWsApp(list)
+        modes = nm; usedIds = used; busyIds = busy
         const sig = list.map(w => w.address + ":" + w.ws + ":" + w.title + ":" + w.floating + w.fullscreen + w.grouped).join("|")
         if (sig !== windowSig) { windowSig = sig; windows = list }
         extendWorkspaces()
         if (!dragging && !flying) syncChips()
-    }
-    // main app of each workspace: the most recently focused window (lowest focusHistoryID), else the class with
-    // the most windows, ties -> first seen. Only reassigned when something changed, so delegates don't rebind.
-    function updateWsApp(list) {
-        const by = {}
-        for (const w of list) { if (!w.cls) continue; (by[w.ws] = by[w.ws] || []).push(w) }
-        const out = {}
-        for (const k of Object.keys(by)) {
-            const ws = by[k]
-            let best = null
-            for (const w of ws) if (w.fh >= 0 && (best === null || w.fh < best.fh)) best = w
-            if (best) { out[k] = best.cls; continue }
-            const n = {}, order = []
-            for (const w of ws) { if (!(w.cls in n)) { n[w.cls] = 0; order.push(w.cls) } n[w.cls]++ }
-            let bc = order[0]
-            for (const c of order) if (n[c] > n[bc]) bc = c
-            out[k] = bc
-        }
-        const sig = JSON.stringify(out)
-        if (sig !== wsAppSig) { wsAppSig = sig; wsApp = out }
     }
     function extendWorkspaces() {
         const ids = frozen.slice()
@@ -879,7 +971,8 @@ Item {
         curX = Math.max(usable.x0 + th.hubR + 6, Math.min(usable.x1 - th.hubR - 6, cx - s.x))
         curY = Math.max(usable.y0 + th.hubR + 6, Math.min(usable.y1 - th.hubR - 6, cy - s.y))
         px = curX; py = curY; driftX = 0; driftY = 0
-        hovered = -1; pressedIdx = -1; pulse = -1; dragAddr = ""; dragging = false; flying = false; settingsOpen = false
+        hovered = -1; hoverWell = false; pressedWell = false; pressedIdx = -1; pulse = -1; dragAddr = ""; dragging = false; flying = false; settingsOpen = false; dropInfo = null; dropSuccess = false
+        beginHints()
         insIdx = -1; hoverChip = -1; toastShown = false; overrides = ({}); windowSig = ""
         frozen = []; windows = []
         aimRaw = -Math.PI / 2; aimAngle = aimRaw; aimHold = false
@@ -898,7 +991,7 @@ Item {
         if (!shown || !active) return
         active = false; inputReady = false; settingsOpen = false
         if (morphing || morphTimer.running) { morphTimer.stop(); morphAnim.stop(); morphing = false; lm = layoutMode; clock = clockTotal; vK = vert ? 1 : 0 }
-        dragging = false; dragAddr = ""; flying = false; pressedIdx = -1
+        dragging = false; dragAddr = ""; flying = false; pressedIdx = -1; hoverWell = false; pressedWell = false; dropInfo = null
         revealTimer.stop(); hideTimer.stop(); swapTimer.stop()
         chipsOpen = false
         clockAnim.stop(); clockAnim.from = clock; clockAnim.to = 0; clockAnim.duration = th.closeMs * Math.max(0.3, clock / clockTotal); clockAnim.start()
@@ -958,6 +1051,7 @@ Item {
         settingsOpen = true
     }
     function closeSettings() { settingsOpen = false }
+    function wellHitAt(x, y) { return !vert && !morphing && G.wellAt(Math.hypot(x - (hx + driftX), y - (hy + driftY)), th, ringK) }
     function aimTo(angle) { if (!aimHold) aimRaw += G.wrap(angle - aimRaw) }
     function pointerMoved(x, y, pressed) {
         if (!inputReady || settingsOpen || morphing) return
@@ -972,6 +1066,7 @@ Item {
         if (dragging) { gx = x; gy = y - th.ghostLift }
         if (pressed && !dragging) return
         const idx = itemHit(x, y)
+        hoverWell = idx < 0 && wellHitAt(x, y)
         const region = idx < 0 && inRevealRegion(x, y)
         if (vert) rimY = y
         else {
@@ -997,15 +1092,39 @@ Item {
         hoverChip = dragging ? -1 : chipAt(x, y)
         if (dragging) updateInsertion()
     }
-    function updateInsertion() {
-        const j = chipAt(px, py)
+    // side-by-side target under (x, y): the chip index and the side of it, or idx -1
+    function insertionAt(x, y) {
+        const j = chipAt(x, y)
         if (j >= 0) {
             const w = chipList.get(j)
-            if (w.address !== dragAddr && !w.floating && !w.fullscreen && !w.grouped && modes[String(w.ws)] === "dwindle") {
-                insIdx = j; insSide = px < chipPanel(j).x ? "l" : "r"; return
-            }
+            if (w.address !== dragAddr && !w.floating && !w.fullscreen && !w.grouped && modes[String(w.ws)] === "dwindle")
+                return { idx: j, side: x < chipPanel(j).x ? "l" : "r" }
         }
-        insIdx = -1; insSide = ""
+        return { idx: -1, side: "" }
+    }
+    // What releasing the dragged chip at (x, y) does. The release handler AND the well text both read this, so
+    // the verb shown is always the action taken: { t: target item, placing, idx/side (chip), dest, success }.
+    function dropPlan(x, y) {
+        let t = itemHit(x, y)
+        if (t === settingsIndex) t = -1         // Settings is not a drop target: a drop there cancels
+        const ins = insertionAt(x, y)
+        const placing = ins.idx >= 0
+        if (placing) t = revealed
+        else if (t < 0 && chipAt(x, y) >= 0) t = revealed
+        // the centre well (bloom): a drop there moves the window to the new workspace
+        if (!placing && t < 0 && chipAt(x, y) < 0 && wellHitAt(x, y)) {
+            const id = newWsId()
+            return { t: -1, well: id > 0, placing: false, idx: -1, side: "", dest: id, success: id > 0 }
+        }
+        const dest = t >= 0 ? wsAt(t) : dragSrcWs
+        return { t: t, well: false, placing: placing, idx: ins.idx, side: ins.side, dest: dest, success: placing || (t >= 0 && dest !== dragSrcWs) }
+    }
+    property var dropInfo: null                 // dropPlan() under the pointer while dragging (drives the well text)
+    property bool dropSuccess: false            // the last release moved / placed a window
+    function updateInsertion() {
+        const r = insertionAt(px, py)
+        insIdx = r.idx; insSide = r.side
+        dropInfo = dragging ? dropPlan(px, py) : null
     }
     function pointerPressed(x, y) {
         if (settingsOpen || morphing) return
@@ -1019,6 +1138,7 @@ Item {
         } else { dragWin = null; dragAddr = ""; dragSrcSlot = -1; dragSrcWs = -1 }
         dragging = false
         pressedIdx = dragAddr === "" ? itemHit(x, y) : -1
+        pressedWell = dragAddr === "" && pressedIdx < 0 && wellHitAt(x, y)
     }
     function beginDrag() {
         dragging = true; hoverChip = -1
@@ -1035,19 +1155,25 @@ Item {
         const onSettings = t === settingsIndex     // Settings is not a drop target: a drop there cancels
         if (onSettings) t = -1
         pressedIdx = -1
+        const wasWell = pressedWell; pressedWell = false
         if (dragging && dragWin) {
-            px = x; py = y; updateInsertion()
-            const placing = insIdx >= 0, side = insSide
-            const targetAddr = placing ? chipList.get(insIdx).address : ""
-            if (placing) t = revealed
-            else if (t < 0 && chipAt(x, y) >= 0) t = revealed
-            const dest = t >= 0 ? wsAt(t) : dragSrcWs
-            const success = placing || (t >= 0 && dest !== dragSrcWs)
+            px = x; py = y
+            const plan = dropPlan(x, y)
+            const placing = plan.placing, side = plan.side
+            const targetAddr = placing ? chipList.get(plan.idx).address : ""
+            t = plan.t
+            const dest = plan.dest, success = plan.success
+            dropSuccess = success; dropInfo = null
             const addr = dragAddr
             let landX = x, landY = y, vanish = false
             if (success) {
                 applyMove(addr, dest, placing ? targetAddr : "", side)
-                if (t !== revealed) { hovered = t; snapshotLeaving(); snapshotRail(); chipList.clear(); revealed = t; chipsOpen = true }
+                if (plan.well) {
+                    // the new workspace joins the ring (stable-layout rule); the ring re-spaces, the new petal opens on the moved window
+                    snapshotLeaving(); snapshotRail(); chipList.clear()
+                    joinWs(dest); t = frozen.indexOf(dest)
+                    hovered = -1; revealed = t; chipsOpen = true
+                } else if (t !== revealed) { hovered = t; snapshotLeaving(); snapshotRail(); chipList.clear(); revealed = t; chipsOpen = true }
                 syncChips()
                 if (placing) doPlace(addr, targetAddr, side); else doMove(addr, dest, shift)
                 pulse = t; pulseTimer.restart()
@@ -1069,6 +1195,11 @@ Item {
         } else if (dragAddr === "") {
             if (onSettings) openSettings()
             else if (t >= 0) { doSwitch(wsAt(t)); closeBloom() }
+            else if (wellHitAt(x, y)) {
+                // centre well = new workspace (only if the press began there too, so a drag-out-and-release doesn't switch)
+                const id = newWsId()
+                if (wasWell && id > 0) { doSwitch(id); closeBloom() }
+            }
             else closeBloom()
         } else { dragAddr = ""; dragWin = null }
     }
@@ -1079,7 +1210,8 @@ Item {
         function toggle(): void { root.toggle() }
         function layout(name: string): string { return root.setLayout(name) ? root.layoutMode : "error: layout must be bloom or vertical" }
         function theme(name: string): string { return root.setTheme(name) ? root.themeMode : "error: theme must be neutral or omarchy" }
-        function status(): string { return JSON.stringify({open: root.shown && root.active, shown: root.shown, pending: root.pending, layout: root.layoutMode, theme: root.themeMode, reducedMotion: root.th.reduced}) }
+        function hints(state: string): string { return root.setHints(state === "on" ? true : state === "off" ? false : null) ? (root.hintsOn ? "on" : "off") : "error: hints must be on or off" }
+        function status(): string { return JSON.stringify({open: root.shown && root.active, shown: root.shown, pending: root.pending, layout: root.layoutMode, theme: root.themeMode, hints: root.hintsOn, hintOpens: root.hintOpens, reducedMotion: root.th.reduced}) }
     }
     Process {
         id: cursorProc
@@ -1192,7 +1324,6 @@ Item {
                     readonly property bool settings: index === root.frozen.length   // the last petal opens the settings card
                     readonly property int wid: settings ? -1 : root.frozen[index]
                     readonly property int nwin: settings ? 0 : root.winCount(wid)
-                    readonly property string wcls: settings || nwin === 0 ? "" : (root.wsApp[String(wid)] || "")
                     readonly property bool isCurrent: !settings && wid === root.currentWs
                     readonly property real prog: root.petalProg(index, root.clock)
                     // the Settings petal stays in its hovered state (grown, rim catch) while its card is open
@@ -1200,6 +1331,7 @@ Item {
                     property real hov: isHover ? 1 : 0
                     property real cur: isCurrent ? 1 : 0
                     property real occ: (settings || nwin > 0) ? 1 : 0
+                    property real emp: (!settings && !isCurrent && nwin === 0) ? 1 : 0
                     property real press: root.pressedIdx === index ? 1 : 0
                     property real drop: (!settings && root.dragging && isHover && wid !== root.dragSrcWs) ? 1 : 0
                     property real pul: root.pulse === index ? 1 : 0
@@ -1208,6 +1340,7 @@ Item {
                     Behavior on rim { NumberAnimation { duration: root.dur(pet.isHover ? root.th.rimCatchInMs : root.th.rimCatchOutMs); easing.type: pet.isHover ? Easing.OutCubic : Easing.InCubic } }
                     Behavior on cur { NumberAnimation { duration: root.dur(root.th.hoverMs * 2); easing.type: Easing.OutCubic } }
                     Behavior on occ { NumberAnimation { duration: root.dur(root.th.hoverMs * 2) } }
+                    Behavior on emp { NumberAnimation { duration: root.dur(root.th.colEmptyMs); easing.type: Easing.OutCubic } }
                     Behavior on press { NumberAnimation { duration: root.dur(root.th.pressMs); easing.type: Easing.OutCubic } }
                     Behavior on drop { NumberAnimation { duration: root.dur(root.th.hoverMs); easing.type: Easing.OutCubic } }
                     Behavior on pul { NumberAnimation { duration: root.dur(root.th.pulseMs); easing.type: Easing.OutCubic } }
@@ -1259,7 +1392,7 @@ Item {
                         // smoked glass body
                         ShapePath {
                             strokeWidth: -1
-                            fillColor: Qt.rgba(root.th.glass.r + root.th.hoverLift * pet.hov, root.th.glass.g + root.th.hoverLift * 1.1 * pet.hov, root.th.glass.b + root.th.hoverLift * 1.3 * pet.hov, pet.fillA)
+                            fillColor: Qt.rgba(root.th.glass.r + root.th.hoverLift * pet.hov - root.th.emptyShade * pet.emp, root.th.glass.g + root.th.hoverLift * 1.1 * pet.hov - root.th.emptyShade * pet.emp, root.th.glass.b + root.th.hoverLift * 1.3 * pet.hov - root.th.emptyShade * pet.emp, pet.fillA)
                             PathSvg { path: pet.d }
                         }
                         // accent wash while a window is dragged over this petal
@@ -1291,10 +1424,22 @@ Item {
                                 centerRadius: Math.max(1, pet.rOut)
                                 GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0) }
                                 GradientStop { position: pet.s0 + (1 - pet.s0) * 0.5; color: Qt.rgba(1, 1, 1, 0) }
-                                GradientStop { position: pet.s0 + (1 - pet.s0) * 0.625; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * 0.0625) }
-                                GradientStop { position: pet.s0 + (1 - pet.s0) * 0.75; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * 0.25) }
-                                GradientStop { position: pet.s0 + (1 - pet.s0) * 0.875; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * 0.5625) }
-                                GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, root.th.depthLightTop) }
+                                GradientStop { position: pet.s0 + (1 - pet.s0) * 0.625; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (1 - pet.emp) * 0.0625) }
+                                GradientStop { position: pet.s0 + (1 - pet.s0) * 0.75; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (1 - pet.emp) * 0.25) }
+                                GradientStop { position: pet.s0 + (1 - pet.s0) * 0.875; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (1 - pet.emp) * 0.5625) }
+                                GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (1 - pet.emp)) }
+                            }
+                            PathSvg { path: pet.d }
+                        }
+                        // accent signature: the current workspace's glass carries a faint accent wash, stronger at the outer edge
+                        ShapePath {
+                            strokeWidth: -1
+                            fillGradient: RadialGradient {
+                                centerX: root.th.boundary; centerY: root.th.boundary; focalX: centerX; focalY: centerY
+                                centerRadius: Math.max(1, pet.rOut)
+                                GradientStop { position: 0.0; color: Qt.rgba(root.th.accent.r, root.th.accent.g, root.th.accent.b, root.th.curWashInner * pet.cur) }
+                                GradientStop { position: pet.s0; color: Qt.rgba(root.th.accent.r, root.th.accent.g, root.th.accent.b, root.th.curWashInner * pet.cur) }
+                                GradientStop { position: 1.0; color: Qt.rgba(root.th.accent.r, root.th.accent.g, root.th.accent.b, root.th.curWashOuter * pet.cur) }
                             }
                             PathSvg { path: pet.d }
                         }
@@ -1303,14 +1448,14 @@ Item {
                             strokeWidth: -1
                             fillGradient: LinearGradient {
                                 x1: 0; y1: root.th.boundary - 130; x2: 0; y2: root.th.boundary + 130
-                                GradientStop { position: 0.0; color: root.th.topLight }
+                                GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, root.th.topLight.a * (1 - pet.emp)) }
                                 GradientStop { position: 0.55; color: Qt.rgba(1, 1, 1, 0) }
                             }
                             PathSvg { path: pet.d }
                         }
                         // light inner highlight on the outer edge
                         ShapePath {
-                            strokeWidth: 1; strokeColor: root.th.edgeLight; fillColor: "transparent"; capStyle: ShapePath.RoundCap
+                            strokeWidth: 1; strokeColor: Qt.rgba(1, 1, 1, root.th.edgeLight.a * (1 - 0.5 * pet.emp)); fillColor: "transparent"; capStyle: ShapePath.RoundCap
                             PathSvg { path: pet.edge }
                         }
                         // drag target: accent outline
@@ -1360,16 +1505,6 @@ Item {
                         }
                     }
 
-                    // app watermark: main app of the workspace, grayscale, behind the number (upright, unscaled)
-                    AppMark {
-                        readonly property real rm: (pet.rIn + pet.rOut) / 2
-                        x: rm * Math.cos(pet.g.mid) - width / 2; y: rm * Math.sin(pet.g.mid) - height / 2
-                        size: Math.round(Math.max(0.01, pet.g.ro - pet.g.ri) * root.th.watermarkScale)
-                        fadeMs: root.th.watermarkFadeMs
-                        cls: pet.wcls
-                        opacity: root.th.watermarkAlpha + root.th.watermarkHoverAdd * pet.hov
-                    }
-
                     // engraved number
                     Item {
                         readonly property real rm: (pet.rIn + pet.rOut) / 2
@@ -1384,7 +1519,7 @@ Item {
                         Text {
                             anchors.centerIn: parent
                             text: pet.settings ? (root.glyphOk ? root.th.glyphGear : "\u2699\ufe0e") : String(pet.wid)
-                            color: root.th.text; opacity: pet.settings ? 0.85 + 0.15 * pet.hov : 0.55 + 0.45 * pet.occ + 0.2 * pet.hov
+                            color: root.th.text; opacity: pet.settings ? 0.85 + 0.15 * pet.hov : 1 - (1 - root.th.colEmptyAlpha) * pet.emp * (1 - pet.hov)
                             font.family: pet.settings ? root.th.iconFont : root.th.font; font.pixelSize: pet.settings ? root.gearPx(root.th.settingsGlyphPx) : root.th.numberPx; font.weight: Font.Medium
                             font.features: ({ "tnum": 1 }); textFormat: Text.PlainText
                         }
@@ -1393,10 +1528,10 @@ Item {
                             visible: !pet.settings && pet.nwin > 0
                             x: -width / 2
                             y: root.th.numberPx / 2 + 3
-                            spacing: 3
+                            spacing: root.th.pipGap
                             Repeater {
-                                model: Math.min(pet.nwin, 4)
-                                delegate: Rectangle { width: 3; height: 3; radius: 1.5; color: root.th.text; opacity: 0.55 }
+                                model: Math.min(pet.nwin, root.th.pipMax)
+                                delegate: Rectangle { width: root.th.pipSize; height: root.th.pipSize; radius: root.th.pipSize / 2; color: root.th.text; opacity: root.th.pipAlpha }
                             }
                         }
                     }
@@ -1419,6 +1554,14 @@ Item {
                 readonly property string circFill: "M" + (r - rf) + " " + r + " A" + rf + " " + rf + " 0 1 1 " + (r + rf) + " " + r + " A" + rf + " " + rf + " 0 1 1 " + (r - rf) + " " + r   // centred on the well (r, r)
                 x: -r; y: -r; width: d; height: d
                 opacity: root.openFade(bloom.hubProg, 1) * (1 - root.vK)
+                // hover (not dragging): faint glass lift + '+'; dragging a window over it: accent wash (the verb is in the text)
+                property real hk: root.hoverWell && !root.dragging && !root.flying && !root.settingsOpen ? 1 : 0
+                property real dk: root.dragging && root.dropInfo && root.dropInfo.well ? 1 : 0
+                property real pk: root.pressedWell && root.hoverWell ? 1 : 0
+                Behavior on hk { NumberAnimation { duration: root.dur(root.th.hoverMs); easing.type: Easing.OutCubic } }
+                Behavior on dk { NumberAnimation { duration: root.dur(root.th.hoverMs); easing.type: Easing.OutCubic } }
+                Behavior on pk { NumberAnimation { duration: root.dur(root.th.pressMs); easing.type: Easing.OutCubic } }
+                scale: 1 - (1 - root.th.wellPress) * pk
                 Shape {
                     anchors.fill: parent
                     preferredRendererType: Shape.CurveRenderer
@@ -1467,7 +1610,55 @@ Item {
                         }
                         PathSvg { path: well.circ }
                     }
+                    // hover lift: light on the glass (soft white, strongest in the middle), no outline
+                    ShapePath {
+                        strokeWidth: -1
+                        fillGradient: RadialGradient {
+                            centerX: well.r; centerY: well.r; focalX: centerX; focalY: centerY
+                            centerRadius: well.r
+                            GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, root.th.wellLiftAlpha * well.hk) }
+                            GradientStop { position: 0.6; color: Qt.rgba(1, 1, 1, root.th.wellLiftAlpha * 0.55 * well.hk) }
+                            GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, root.th.wellLiftAlpha * 0.2 * well.hk) }
+                        }
+                        PathSvg { path: well.circ }
+                    }
+                    // drop target: accent wash
+                    ShapePath {
+                        strokeWidth: -1
+                        fillGradient: RadialGradient {
+                            centerX: well.r; centerY: well.r; focalX: centerX; focalY: centerY
+                            centerRadius: well.r
+                            GradientStop { position: 0.0; color: Qt.rgba(root.th.accent.r, root.th.accent.g, root.th.accent.b, root.th.wellDropAlpha * 0.6 * well.dk) }
+                            GradientStop { position: 1.0; color: Qt.rgba(root.th.accent.r, root.th.accent.g, root.th.accent.b, root.th.wellDropAlpha * well.dk) }
+                        }
+                        PathSvg { path: well.circ }
+                    }
                 }
+                // '+' affordance: two short rounded strokes, a small caption below
+                Item {
+                    x: well.r; y: well.r; opacity: well.hk
+                    visible: opacity > 0.004
+                    Rectangle { x: -root.th.plusLen / 2; y: -root.th.plusThick / 2 - 6; width: root.th.plusLen; height: root.th.plusThick; radius: height / 2; color: root.th.text; opacity: root.th.plusAlpha }
+                    Rectangle { x: -root.th.plusThick / 2; y: -root.th.plusLen / 2 - 6; width: root.th.plusThick; height: root.th.plusLen; radius: width / 2; color: root.th.text; opacity: root.th.plusAlpha }
+                    Text {
+                        x: -width / 2; y: 6
+                        text: "New workspace"; textFormat: Text.PlainText
+                        color: root.th.text; opacity: root.th.plusCapAlpha
+                        font.family: root.th.font; font.pixelSize: root.th.plusCapPx; font.weight: Font.Medium
+                        style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, root.th.wellShadowText)
+                    }
+                }
+            }
+
+            // living well text: drag verbs + first-run hints (see root.ctx); centred, crossfaded
+            CtxLabel {
+                x: 0; y: 0
+                maxW: root.th.wellTextMaxW
+                primary: root.vert ? "" : root.ctx.p
+                secondary: root.vert ? "" : root.ctx.s
+                strong: !root.vert && !!root.ctx.strong
+                hint: !root.vert && root.ctx.kind === "hint"
+                opacity: root.openFade(bloom.hubProg, 1) * (1 - root.vK)
             }
 
         }
@@ -1485,7 +1676,6 @@ Item {
                     readonly property bool special: index === root.frozen.length   // the last slot opens the settings card
                     readonly property int wid: special ? -1 : root.frozen[index]
                     readonly property int nwin: special ? 0 : root.winCount(wid)
-                    readonly property string wcls: special || nwin === 0 ? "" : (root.wsApp[String(wid)] || "")
                     readonly property bool isCurrent: !special && wid === root.currentWs
                     readonly property real prog: root.petalProg(index, root.clock)
                     readonly property bool isHover: root.hovered === index || (special && root.settingsOpen)
@@ -1542,7 +1732,7 @@ Item {
                     Rectangle {
                         anchors.fill: parent
                         topLeftRadius: sl.rTop; topRightRadius: sl.rTop; bottomLeftRadius: sl.rBot; bottomRightRadius: sl.rBot
-                        color: Qt.rgba(root.th.glass.r + root.th.hoverLift * sl.hov, root.th.glass.g + root.th.hoverLift * 1.1 * sl.hov, root.th.glass.b + root.th.hoverLift * 1.3 * sl.hov, sl.fillA)
+                        color: Qt.rgba(root.th.glass.r + root.th.hoverLift * sl.hov - root.th.emptyShade * sl.emp, root.th.glass.g + root.th.hoverLift * 1.1 * sl.hov - root.th.emptyShade * sl.emp, root.th.glass.b + root.th.hoverLift * 1.3 * sl.hov - root.th.emptyShade * sl.emp, sl.fillA)
                     }
                     // accent wash while a window is dragged over this slot
                     Rectangle {
@@ -1572,15 +1762,25 @@ Item {
                         topLeftRadius: sl.rTop; topRightRadius: sl.rTop; bottomLeftRadius: sl.rBot; bottomRightRadius: sl.rBot
                         gradient: Gradient {
                             orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (sl.lw ? 1 : 0)) }
-                            GradientStop { position: 0.125; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (sl.lw ? 0.5625 : 0)) }
-                            GradientStop { position: 0.25; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (sl.lw ? 0.25 : 0)) }
-                            GradientStop { position: 0.375; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (sl.lw ? 0.0625 : 0)) }
+                            GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (1 - sl.emp) * (sl.lw ? 1 : 0)) }
+                            GradientStop { position: 0.125; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (1 - sl.emp) * (sl.lw ? 0.5625 : 0)) }
+                            GradientStop { position: 0.25; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (1 - sl.emp) * (sl.lw ? 0.25 : 0)) }
+                            GradientStop { position: 0.375; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (1 - sl.emp) * (sl.lw ? 0.0625 : 0)) }
                             GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0) }
-                            GradientStop { position: 0.625; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (sl.lw ? 0 : 0.0625)) }
-                            GradientStop { position: 0.75; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (sl.lw ? 0 : 0.25)) }
-                            GradientStop { position: 0.875; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (sl.lw ? 0 : 0.5625)) }
-                            GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (sl.lw ? 0 : 1)) }
+                            GradientStop { position: 0.625; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (1 - sl.emp) * (sl.lw ? 0 : 0.0625)) }
+                            GradientStop { position: 0.75; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (1 - sl.emp) * (sl.lw ? 0 : 0.25)) }
+                            GradientStop { position: 0.875; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (1 - sl.emp) * (sl.lw ? 0 : 0.5625)) }
+                            GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, root.th.depthLightTop * (1 - sl.emp) * (sl.lw ? 0 : 1)) }
+                        }
+                    }
+                    // accent signature: the current slot's glass carries a faint accent wash, stronger on the centre-facing side
+                    Rectangle {
+                        anchors.fill: parent
+                        topLeftRadius: sl.rTop; topRightRadius: sl.rTop; bottomLeftRadius: sl.rBot; bottomRightRadius: sl.rBot
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0.0; color: Qt.rgba(root.th.accent.r, root.th.accent.g, root.th.accent.b, (sl.lw ? root.th.curWashOuter : root.th.curWashInner) * sl.cur) }
+                            GradientStop { position: 1.0; color: Qt.rgba(root.th.accent.r, root.th.accent.g, root.th.accent.b, (sl.lw ? root.th.curWashInner : root.th.curWashOuter) * sl.cur) }
                         }
                     }
                     // top light, continuous down the column (same 0.13 -> 0 over ~143 px as the bloom's petals)
@@ -1589,8 +1789,8 @@ Item {
                         anchors.fill: parent
                         topLeftRadius: sl.rTop; topRightRadius: sl.rTop; bottomLeftRadius: sl.rBot; bottomRightRadius: sl.rBot
                         readonly property real y0: sl.rc.y - root.colLay.y
-                        readonly property real a0: root.th.topLight.a * Math.max(0, 1 - y0 / 143)
-                        readonly property real a1: root.th.topLight.a * Math.max(0, 1 - (y0 + sl.rc.h) / 143)
+                        readonly property real a0: root.th.topLight.a * (1 - sl.emp) * Math.max(0, 1 - y0 / 143)
+                        readonly property real a1: root.th.topLight.a * (1 - sl.emp) * Math.max(0, 1 - (y0 + sl.rc.h) / 143)
                         gradient: Gradient {
                             GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, topLight.a0) }
                             GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, topLight.a1) }
@@ -1634,14 +1834,6 @@ Item {
                         x: (sl.lw ? root.th.colTickInset : parent.width - root.th.colTickInset) - width / 2
                         y: (parent.height - height) / 2
                         color: Qt.rgba(root.th.accent.r, root.th.accent.g, root.th.accent.b, root.th.tickAlpha * sl.cur)
-                    }
-                    // app watermark behind the label (hovered slot: label box is the unwidened slot)
-                    AppMark {
-                        x: (sl.lw ? sl.widen : 0) + sl.rc.w / 2 - width / 2; y: (sl.height - height) / 2
-                        size: root.th.colWatermarkPx
-                        fadeMs: root.th.watermarkFadeMs
-                        cls: sl.wcls
-                        opacity: root.th.watermarkAlpha + root.th.watermarkHoverAdd * sl.hov
                     }
                     // label: digit / gear (Settings). The current workspace marks its layout with Omarchy's glyph: small, in the
                     // text colour at colGlyphAlpha, above a slightly smaller number (see colGlyphPx / colPair*), so it reads as a quiet
@@ -1692,6 +1884,31 @@ Item {
                             font.family: root.th.iconFont; font.pixelSize: root.gearPx(root.th.colGearPx); font.weight: Font.Medium
                         }
                     }
+                }
+            }
+
+            // caption pill: the same context text as the bloom's well, in one small glass pill just below the Settings
+            // slot (above slot 1 when there is no room). Owned by the column: it follows it, fades in only with text.
+            Rectangle {
+                id: caption
+                readonly property bool has: root.vert && root.ctx.kind !== "rest" && (root.ctx.p !== "" || root.ctx.s !== "")
+                property real capK: has ? 1 : 0
+                Behavior on capK { NumberAnimation { duration: root.fdur(root.th.wellTextMs); easing.type: Easing.OutCubic } }
+                readonly property real below: root.colLay.y + root.colLay.height + root.th.captionGap
+                readonly property real wantY: below + height <= root.usable.y1 - root.th.edgeMargin ? below : root.colLay.y - root.th.captionGap - height
+                width: root.th.captionW; height: root.th.captionH; radius: root.th.captionRadius
+                x: Math.max(root.usable.x0 + root.th.edgeMargin, Math.min(root.usable.x1 - root.th.edgeMargin - width, root.colLay.x + root.colLay.width / 2 - width / 2))
+                y: Math.max(root.usable.y0 + root.th.edgeMargin, Math.min(root.usable.y1 - root.th.edgeMargin - height, wantY))
+                color: Qt.rgba(root.th.glass.r, root.th.glass.g, root.th.glass.b, root.th.glassOccupied)
+                opacity: capK * root.vK * Math.max(0, Math.min(1, root.clock / Math.max(1, root.clockTotal)))
+                visible: opacity > 0.004
+                CtxLabel {
+                    x: caption.width / 2; y: caption.height / 2
+                    maxW: caption.width - 14
+                    primary: caption.has ? root.ctx.p : ""
+                    secondary: caption.has ? root.ctx.s : ""
+                    strong: caption.has && !!root.ctx.strong
+                    hint: caption.has && root.ctx.kind === "hint"
                 }
             }
         }
@@ -2014,7 +2231,7 @@ Item {
             }
             // swallow clicks on the card background
             MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton }
-            TextMetrics { id: labelMetrics; text: "Layout"; font.family: root.th.font; font.pixelSize: root.th.cardLabelPx; font.weight: Font.Medium }
+            TextMetrics { id: labelMetrics; text: "Trigger"; font.family: root.th.font; font.pixelSize: root.th.cardLabelPx; font.weight: Font.Medium }
             Column {
                 id: cardRows
                 x: root.th.cardPad; y: root.th.cardPad
@@ -2023,12 +2240,15 @@ Item {
                 Repeater {
                     model: [
                         { key: "layout", label: "Layout", opts: [{ name: "bloom", label: "Bloom" }, { name: "vertical", label: "Vertical" }] },
-                        { key: "theme", label: "Theme", opts: [{ name: "neutral", label: "Neutral" }, { name: "omarchy", label: "Omarchy" }] }
+                        { key: "theme", label: "Theme", opts: [{ name: "neutral", label: "Neutral" }, { name: "omarchy", label: "Omarchy" }] },
+                        { key: "hints", label: "Hints", opts: [{ name: "on", label: "On" }, { name: "off", label: "Off" }] },
+                        { key: "trigger", label: "Trigger", opts: [] }      // one button: copies the keybinding snippet
                     ]
                     delegate: Row {
                         id: setRow
                         required property var modelData
-                        readonly property string cur: modelData.key === "layout" ? root.layoutMode : root.themeMode
+                        readonly property string cur: modelData.key === "layout" ? root.layoutMode : modelData.key === "theme" ? root.themeMode : (root.hintsOn ? "on" : "off")
+                        readonly property bool button: modelData.key === "trigger"
                         height: root.th.cardRow
                         spacing: 14
                         Text {
@@ -2044,8 +2264,9 @@ Item {
                             width: root.th.segW * 2 + 4; height: 24
                             Rectangle { anchors.fill: parent; radius: 8; color: Qt.rgba(0, 0, 0, 0.22) }
                             Rectangle {
+                                visible: !setRow.button
                                 y: 2; height: parent.height - 4; width: root.th.segW; radius: 6
-                                x: 2 + (setRow.cur === setRow.modelData.opts[1].name ? root.th.segW : 0)
+                                x: 2 + (setRow.button || setRow.cur === setRow.modelData.opts[1].name ? root.th.segW : 0)
                                 color: Qt.rgba(1, 1, 1, root.th.pillAlpha)
                                 Behavior on x { NumberAnimation { duration: root.dur(root.th.segMs); easing.type: Easing.OutCubic } }
                             }
@@ -2066,9 +2287,26 @@ Item {
                                     MouseArea {
                                         id: segMouse
                                         anchors.fill: parent; hoverEnabled: true
-                                        onClicked: setRow.modelData.key === "layout" ? root.setLayout(parent.modelData.name) : root.setTheme(parent.modelData.name)
+                                        onClicked: {
+                                            const k = setRow.modelData.key, n = parent.modelData.name
+                                            if (k === "layout") root.setLayout(n); else if (k === "theme") root.setTheme(n); else root.setHints(n === "on")
+                                        }
                                     }
                                 }
+                            }
+                            // single button (Trigger row), styled like a selected segment that lights on hover
+                            Rectangle {
+                                visible: setRow.button
+                                x: 2; y: 2; width: parent.width - 4; height: parent.height - 4; radius: 6
+                                color: Qt.rgba(1, 1, 1, trigMouse.pressed ? root.th.pillAlpha * 1.6 : trigMouse.containsMouse ? root.th.pillAlpha * 1.25 : root.th.pillAlpha)
+                                Behavior on color { ColorAnimation { duration: root.dur(120) } }
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Copy snippet"; textFormat: Text.PlainText
+                                    color: root.th.text; opacity: trigMouse.containsMouse ? 1 : 0.85
+                                    font.family: root.th.font; font.pixelSize: root.th.segPx; font.weight: Font.Medium
+                                }
+                                MouseArea { id: trigMouse; anchors.fill: parent; hoverEnabled: true; enabled: setRow.button; onClicked: root.copySnippet() }
                             }
                         }
                     }

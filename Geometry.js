@@ -66,6 +66,19 @@ function petalAt(r, ang, n, arc, T, k) {
     return i >= 0 && i < n ? i : -1
 }
 
+// The centre well: radius = petals' inner radius (scaled with the ring) minus wellGap, i.e. exactly the drawn well.
+// Petals start hitting hitSlop inside their inner edge, which is wider than wellGap, so for r in
+// [innerR*k - hitSlop, innerR*k - wellGap] both would match: itemKind() lets the petal win, so well and petals
+// partition the plane (no pixel is both, and nothing between them is dead).
+function wellRadius(T, k) { return T.innerR * (k || 1) - T.wellGap }
+function wellAt(r, T, k) { return r <= wellRadius(T, k) }
+// What is under the pointer: { kind: 'petal', i } | { kind: 'well' } | { kind: 'none' }
+function itemKind(r, ang, n, arc, T, k) {
+    var i = petalAt(r, ang, n, arc, T, k)
+    if (i >= 0) return { kind: 'petal', i: i }
+    return wellAt(r, T, k) ? { kind: 'well', i: -1 } : { kind: 'none', i: -1 }
+}
+
 // Drawn-wedge test (used by the self-check to compare against petalAt()).
 function drawnIndexAt(r, ang, lay, T) {
     for (var i = 0; i < lay.length; i++) {
