@@ -16,6 +16,12 @@ function area(W, H, res) {
     return { x0: v(0), y0: v(1), x1: W - v(2), y1: H - v(3) }
 }
 
+// Pointer position in screen-local px from global layout coords (cx, cy) and the screen's layout origin (scr.x, scr.y, which may be
+// negative or non-zero for a second monitor), kept `m` px inside the usable area A. Everything else in Bloom is screen-local.
+function pointerLocal(cx, cy, scr, A, m) {
+    return { x: clamp(cx - scr.x, A.x0 + m, A.x1 - m), y: clamp(cy - scr.y, A.y0 + m, A.y1 - m) }
+}
+
 // The ring is always a complete circle at a FIXED orientation: workspace 1 starts at 12 o'clock, the Settings petal is
 // always the last slot, whatever the pointer position (muscle memory). No edge fan / flip / partial arc / rotation.
 function fullArc() { return { full: true, start: -Math.PI / 2, span: TAU, dir: 1 } }

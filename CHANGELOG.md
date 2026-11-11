@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.3.0 - Onboarding
+
+Summary:
+
+- Bar icon: a five-dot Bloom widget (left-click opens, right-click opens Settings), sized to match first-party icons.
+- First run: Try it now / Copy setup notification, device-aware Copy setup block, Trigger status row, contextual hints that retire as you learn each action.
+- Safer moves: Undo toast, honest `Move to <n>` drag verb, pinned workspace count (`auto` | 3 | 5 | 10), unsupported-setup notice.
+- Multi-monitor: the ring lists only the workspaces of the monitor under the pointer; verified on a second output at several scales.
+- New marketplace preview with a trigger caption and a short demo loop (`assets/demo.webp`).
+
+Details:
+
+- Device-aware **Copy setup** (welcome notification and Settings Trigger button, one generator): one commented Lua block with an active 3-finger swipe-up gesture on touchpad machines, a `SUPER + mouse:274` bind (or the first free `SUPER + ALT` / `SUPER + CTRL` variant when it is bound to something that is not Bloom) and both blur rules. Never edits config.
+- Trigger row shows the detected binding (`Super + Middle ✓`, by the `Bloom` bind description since Lua binds are opaque), else `Gesture or script` once the toggle IPC was seen, else `Not set`.
+- Contextual switch/move/place/well hints learn independently, capped at eight shown opens each; the placement hint shows only during an eligible drag; Hints On resets progress. Existing settings migrate missing progress to learned; fresh installs start unlearned. Report progress and trigger evidence in IPC status.
+- Add pure onboarding tests for migration, conflicts, opaque Lua evidence, generated setup and hint eligibility.
+
+- Drag verb honesty: over an eligible petal the well's primary line is always `Move to <n>`; the placement hint (`or on a window`) is only the secondary line.
+- Settings Trigger row: label, status value and a compact single-line **Copy** button that fit the card.
+- Undo: `Moved <App> → <n>` toast with a clickable **Undo** (about 5 s, pauses on hover, works after Bloom closes, click-through elsewhere); `Can't undo` when stale.
+- Unsupported-setup detection (Hyprland < 0.55 or no Lua config): one notification per Bloom version (`unsupportedNoticeFor` in settings) and a toast on toggle or bar click.
+- Pinned workspaces: new key `pinned` (`auto` | 3 | 5 | 10, default `auto` = follows the Omarchy bar Workspaces count, 5 today), Settings row, IPC `pinned`, reported in `status` (`pinnedCount`, `pinnedSource`, `barWorkspaces`, `support`, `undoable`).
+- `bin/bloom-toggle` explains a missing/disabled Bloom (stderr line, one notification per boot without a terminal). README documents removal, including that the bar icon is dropped with the plugin.
+
+- Multi-monitor: the ring/column now lists only the workspaces of the monitor under the pointer. Pinned slots that Hyprland placed on another monitor are no longer shown (they used to appear empty because their windows are on the other monitor, and a click pulled focus across); that monitor's own workspaces beyond the pinned range are added (`Pinned.ringIds`, tested). A single monitor is unchanged.
+- Pointer-to-screen conversion moved into `Geometry.pointerLocal` (global layout coords minus the screen origin, clamped to the usable area) and is tested with negative and non-zero origins, scales 1.0/1.25/1.5/2.0, odd logical sizes and per-monitor reserved insets (`tests/test_geometry.js`, `tests/test_column_geometry.js`).
+- Verified live on a temporary headless second output (right of, left of and above eDP-1; scales 1.0, 1.25, 1.6, 2.0; a 1707x1067 mode): both layouts, corners, Settings card, chips, drag with Undo toast and the bar icon (left/right click) all land on the clicked monitor. See README Known limitations for what is not covered.
+- Add an optional five-dot Bloom bar widget: left-click to toggle, right-click for Settings. Final size polish: dots 3.6 px (current 4.4 px), empty dots at 0.55 opacity, ring about 14 px across so it reads like the neighbouring glyphs.
+- New marketplace preview (1120x540) with a caption strip (open, hover, drag) and a bar-icon inset; add `assets/demo.webp`.
+- Add a Try it now action to the first-run welcome notification.
+
 ## 1.2.0 - Living well, accent signature, first run
 
 - Centre well = **New workspace** (Bloom layout): hovering it shows a light `+` (two 14 x 1.7 px rounded strokes at 0.8 opacity) and a small `New workspace` caption on a faint glass lift (white 0.13, no outline). A click switches to the new workspace and closes Bloom (clicking outside the petals, or toggling, still closes). Dropping a dragged window on the well moves it there silently (focus stays), through the same move / pending / confirmation / pulse / toast path as a petal drop, and the well reads `New workspace` / `-> <id>` while you hold it (an accent wash on the well). The id is the lowest number above 5 with no windows that the ring does not show (computed from the same data as the ring, never a special workspace); the new petal joins the ring and opens on the moved window. The well hit radius is the drawn well radius (`Geometry.wellAt`, tested against the petal inner edge: petals win the 2 px where their hit slop overlaps, nothing is both). The vertical layout has no new-workspace action (no slot, no extra target); its behaviour is unchanged.

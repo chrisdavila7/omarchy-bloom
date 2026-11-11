@@ -1,7 +1,7 @@
 // node test_geometry.js  -- polar hit-testing vs drawn wedges, fixed spans + edge-flip
 const fs = require('fs'), path = require('path'), vm = require('vm')
 const src = fs.readFileSync(path.join(__dirname, '../Geometry.js'), 'utf8').replace(/^\.pragma.*$/m, '')
-const G = {}; vm.runInNewContext(src + ';this.G={fullArc,ringScale,ringExtent,hubClamp,area,arcGap,layout,petalAt,drawnIndexAt,petalPath,seamPath,cardPlace,rectClearance,chipSlots,chipHit,wrap,wellRadius,wellAt,itemKind}', G)
+const G = {}; vm.runInNewContext(src + ';this.G={pointerLocal,fullArc,ringScale,ringExtent,hubClamp,area,arcGap,layout,petalAt,drawnIndexAt,petalPath,seamPath,cardPlace,rectClearance,chipSlots,chipHit,wrap,wellRadius,wellAt,itemKind}', G)
 const g = G.G
 const T = { innerR: 40, outerR: 92, hoverGrow: 6, maxScale: 1.7, hitSlop: 4, wellGap: 2, minPetalAngle: 0.42, driftMax: 3,
             edgeMargin: 8, chipSize: 34, chipGap: 6, chipMaxSpanDeg: 150, chipRowStep: 44, chipEdgeGap: 7, railWidth: 40 }
@@ -14,7 +14,7 @@ const spots = { center: [640, 400], top: [640, 20], bottom: [640, 785], left: [1
                 tl: [12, 12], tr: [1268, 12], bl: [12, 788], br: [1268, 788], nearTop: [300, 120] }
 const hubFor = (x, y, n) => { const h = g.hubClamp(Math.max(28, Math.min(W - 28, x)), Math.max(28, Math.min(H - 28, y)), g.ringExtent(n, T), A0, T.edgeMargin); return [h.x, h.y] }
 // the ring is a full circle at every pointer position; the whole bloom (every petal incl. hover growth, and the well) is on screen
-for (const n of [6, 7, 8, 9, 12, 16]) for (const [name, [x, y]] of Object.entries(spots)) {
+for (const n of [4, 5, 6, 7, 8, 9, 11, 12, 14, 16]) for (const [name, [x, y]] of Object.entries(spots)) {
   const [hx, hy] = hubFor(x, y, n), K = g.ringScale(n, T)
   const arc = g.fullArc(0), lay = g.layout(n, arc, T, K)
   ok(arc.full && Math.abs(arc.span - 2 * Math.PI) < 1e-12, `${name} n=${n} ring is a full circle`)
@@ -82,7 +82,7 @@ for (const p of lay) { const d = g.petalPath(100, 100, p.ri, p.ro, p.a0, p.a1, 2
   const maxSpan = T.chipMaxSpanDeg * Math.PI / 180
   let nOff = 0, nTot = 0, nShift = 0
   for (const [name, [x0, y0]] of Object.entries(spots)) {
-    for (const n of [6, 7]) {
+    for (const n of [4, 6, 7, 11]) {
       const [hx, hy] = hubFor(x0, y0, n)
       const arc = g.fullArc(0)
       const K = g.ringScale(n, T)
@@ -167,14 +167,14 @@ for (const p of lay) { const d = g.petalPath(100, 100, p.ri, p.ro, p.a0, p.a1, 2
 
 // ---- settings card placement (ring never rotates) -------------------------------------------------------
 {
-  const cw = [207, 240], ch = 140, GAP = 10, M = 12
+  const cw = [223, 240], ch = 172, GAP = 10, M = 12
   const spots2 = Object.assign({}, spots, { edgeTop: [640, 30], edgeLeft: [30, 400], edgeRight: [1250, 400], edgeBottom: [640, 770], nearTL: [60, 60], nearBR: [1220, 740], nearTR: [1210, 90], nearBL: [80, 720] })
   const pos = Object.entries(spots2).map(([k, v]) => [k, v[0], v[1]])
   for (let x = 4; x <= 1276; x += 64) for (let y = 4; y <= 796; y += 64) pos.push([`grid${x},${y}`, x, y])
   for (const x of [0, 2, 1278, 1280]) for (const y of [0, 2, 400, 798, 800]) pos.push([`border${x},${y}`, x, y])
   let n = 0, onAxis = 0, off = 0, worstAng = 0, minGap = 1e9, maxGap = 0, fb = 0
   const mids = new Set()
-  for (const w of cw) for (const [name, x0, y0] of pos) for (const cnt of [6, 7, 8, 9, 11]) {
+  for (const w of cw) for (const [name, x0, y0] of pos) for (const cnt of [4, 5, 6, 7, 8, 9, 11, 14]) {
     const [hx, hy] = hubFor(x0, y0, cnt), K = g.ringScale(cnt, T), R = T.outerR * K + T.hoverGrow
     const lay = g.layout(cnt, g.fullArc(), T, K), sp = lay[cnt - 1]
     mids.add(cnt + ':' + sp.mid.toFixed(9))
@@ -199,15 +199,15 @@ for (const p of lay) { const d = g.petalPath(100, 100, p.ri, p.ro, p.a0, p.a1, 2
       ok(!(x >= M && y >= M && x + w <= W - M && y + ch <= H - M), `a closer angle fits but was not chosen ${tag}`)
     }
   }
-  ok(mids.size === 5, 'gear petal angle identical in every position (one per ring size)')
+  ok(mids.size === 8, 'gear petal angle identical in every position (one per ring size)')
   { // open centre: the card sits on the gear's own axis, cardGap beyond the grown petal, centred on it
     const [hx, hy] = [640, 400], K = g.ringScale(6, T), R = T.outerR * K + T.hoverGrow, mid = -Math.PI / 2 + 5.5 * Math.PI * 2 / 6
-    const p = g.cardPlace(hx, hy, R, mid, 207, ch, GAP, A0, M)
-    ok(Math.abs(p.ang - mid) < 1e-9 && Math.abs(g.rectClearance(hx, hy, p.x, p.y, 207, ch) - (R + GAP)) < 1e-6, 'centre: gear axis, cardGap')
-    ok(Math.abs((p.x + 207 / 2 - hx) * Math.sin(mid) - (p.y + ch / 2 - hy) * Math.cos(mid)) < 1e-6, 'centre: card centred on the gear axis') }
+    const p = g.cardPlace(hx, hy, R, mid, 223, ch, GAP, A0, M)
+    ok(Math.abs(p.ang - mid) < 1e-9 && Math.abs(g.rectClearance(hx, hy, p.x, p.y, 223, ch) - (R + GAP)) < 1e-6, 'centre: gear axis, cardGap')
+    ok(Math.abs((p.x + 223 / 2 - hx) * Math.sin(mid) - (p.y + ch / 2 - hy) * Math.cos(mid)) < 1e-6, 'centre: card centred on the gear axis') }
   { // tie: a gear straight up at the top edge has equal angles either side; the card goes to the side nearer the screen centre
     const hx = 300, hy = 110, R = 98 + 6
-    const pl = g.cardPlace(hx, hy, R, -Math.PI / 2, 207, ch, GAP, A0, M), pr = g.cardPlace(1280 - hx, hy, R, -Math.PI / 2, 207, ch, GAP, A0, M)
+    const pl = g.cardPlace(hx, hy, R, -Math.PI / 2, 223, ch, GAP, A0, M), pr = g.cardPlace(1280 - hx, hy, R, -Math.PI / 2, 223, ch, GAP, A0, M)
     ok(pl.x + 103 > hx && pr.x + 103 < 1280 - hx, 'tie goes toward the screen centre (mirror symmetric)') }
   console.log(`card placement: ${n} cases (${n - fb} placed, ${fb} fallback), ${onAxis} on the gear's axis, ${off} moved around the ring (max ${(worstAng * 180 / Math.PI).toFixed(0)} deg), gap to ring ${minGap.toFixed(3)}..${maxGap.toFixed(3)} (want ${GAP})`)
 }
@@ -215,14 +215,14 @@ for (const p of lay) { const d = g.petalPath(100, 100, p.ri, p.ro, p.a0, p.a1, 2
 // ---- reserved areas (Omarchy's bar): everything stays inside the USABLE area (screen minus reserved insets), margin inside it
 {
   const insets = { 'left bar 48': [48, 0, 0, 0], 'left 36': [36, 0, 0, 0], 'top bar 30': [0, 30, 0, 0], 'left+top': [48, 30, 0, 0], 'right+bottom': [0, 0, 40, 28], 'all four': [36, 24, 36, 24] }
-  const M = T.edgeMargin, cw = [207, 240], ch = 140, GAP = 10, CM = 12
+  const M = T.edgeMargin, cw = [223, 240], ch = 172, GAP = 10, CM = 12
   let n = 0, bad = 0
   const chk = (c, msg) => { n++; ok(c, msg) }
   for (const [iname, res] of Object.entries(insets)) {
     const A = g.area(W, H, res)
     chk(A.x0 === res[0] && A.y0 === res[1] && A.x1 === W - res[2] && A.y1 === H - res[3], `${iname} area rect`)
     const pts = [[640, 400], [4, 4], [4, 400], [4, 796], [1276, 4], [1276, 796], [640, 4], [640, 796], [1276, 400], [60, 60], [100, 700], [40, 300]]
-    for (const cnt of [6, 9]) for (const [x, y] of pts) {
+    for (const cnt of [4, 6, 9, 11, 14]) for (const [x, y] of pts) {
       const K = g.ringScale(cnt, T), ext = g.ringExtent(cnt, T)
       const h = g.hubClamp(Math.max(28, Math.min(W - 28, x)), Math.max(28, Math.min(H - 28, y)), ext, A, M)
       const tag = `${iname} n=${cnt} @${x},${y}`
@@ -261,7 +261,7 @@ for (const p of lay) { const d = g.petalPath(100, 100, p.ri, p.ro, p.a0, p.a1, 2
 }
 
 // centre well: radius = drawn well (innerR*k - wellGap); the petals win the few px where hit zones overlap
-for (const n of [6, 7, 9, 12]) {
+for (const n of [4, 5, 6, 7, 9, 11, 12, 14]) {
   const K = g.ringScale(n, T), arc = g.fullArc(), wr = T.innerR * K - T.wellGap
   ok(Math.abs(g.wellRadius(T, K) - wr) < 1e-12, `n=${n} well radius is the drawn radius`)
   ok(g.itemKind(0, 0, n, arc, T, K).kind === 'well', `n=${n} centre is the well`)
@@ -280,5 +280,49 @@ for (const n of [6, 7, 9, 12]) {
   ok(g.itemKind(T.innerR * K + 0.5, -Math.PI / 2 + 0.1, n, arc, T, K).kind === 'petal', `n=${n} petal inner edge is a petal`)
   ok(g.itemKind(wr - 3, -Math.PI / 2 + 0.1, n, arc, T, K).kind === 'well', `n=${n} just inside the well is the well`)
   ok(g.itemKind(T.innerR * K - T.hitSlop, -Math.PI / 2 + 0.1, n, arc, T, K).kind === 'petal', `n=${n} overlap px: petal wins`)
+}
+// ---- monitors: logical size = physical / scale (odd sizes included), non-zero / negative layout origins, per-monitor reserved insets.
+// Every drawn thing is screen-local; the origin only enters through pointerLocal (global pointer -> local).
+{
+  const mons = [ ['1920x1080@1.0', 1920, 1080], ['1920x1080@1.25', 1536, 864], ['1920x1080@2.0', 960, 540], ['1920x1200@1.5', 1280, 800],
+                 ['2560x1440@1.0', 2560, 1440], ['2560x1600@1.5 (odd)', 1706.6667, 1066.6667], ['1366x768@1.0', 1366, 768], ['2560x1440@1.25', 2048, 1152],
+                 ['3840x2160@2.0', 1920, 1080], ['3840x2160@1.5', 2560, 1440], ['1707x1067 (odd int)', 1707, 1067], ['1001x601 (odd)', 1001, 601] ]
+  const origins = [[0, 0], [1280, -140], [-1920, 120], [-2561, -1441]]
+  const insets = [[0, 0, 0, 0], [48, 0, 0, 0], [0, 30, 0, 0], [0, 0, 40, 28], [36, 24, 36, 24]]
+  let n = 0
+  const chk = (c, m) => { n++; ok(c, m) }
+  for (const [mname, w, h] of mons) for (const res of insets) {
+    const A = g.area(w, h, res), M = T.edgeMargin
+    chk(Math.abs(A.x1 - A.x0 - (w - res[0] - res[2])) < 1e-9 && Math.abs(A.y1 - A.y0 - (h - res[1] - res[3])) < 1e-9, `${mname} usable size`)
+    for (const cnt of [4, 6, 12]) {
+      const K = g.ringScale(cnt, T), ext = g.ringExtent(cnt, T), lay = g.layout(cnt, g.fullArc(), T, K)
+      for (const [fx, fy] of [[0, 0], [1, 0], [0, 1], [1, 1], [.5, .5], [.5, 0], [0, .5], [.13, .87]]) for (const [ox, oy] of origins) {
+        const scr = { x: ox, y: oy }
+        // global pointer anywhere on this monitor (incl. its very corner pixel) -> local -> hub
+        const gx = ox + Math.floor(fx * (w - 1)), gy = oy + Math.floor(fy * (h - 1))
+        const pl = g.pointerLocal(gx, gy, scr, A, 28)
+        chk(pl.x >= A.x0 + 28 - 1e-9 && pl.x <= A.x1 - 28 + 1e-9 && pl.y >= A.y0 + 28 - 1e-9 && pl.y <= A.y1 - 28 + 1e-9, `${mname} origin ${ox},${oy} pointer local inside`)
+        // a pointer already inside the safe area maps to exactly global - origin (no shift from the origin)
+        if (gx - ox >= A.x0 + 28 && gx - ox <= A.x1 - 28) chk(Math.abs(pl.x - (gx - ox)) < 1e-9, `${mname} origin ${ox},${oy} x = global - origin`)
+        if (gy - oy >= A.y0 + 28 && gy - oy <= A.y1 - 28) chk(Math.abs(pl.y - (gy - oy)) < 1e-9, `${mname} origin ${ox},${oy} y = global - origin`)
+        const hb = g.hubClamp(pl.x, pl.y, ext, A, M)
+        // translating the origin changes nothing local: same hub for the same local pointer
+        const hb2 = g.hubClamp(g.pointerLocal(gx + 777, gy - 333, { x: ox + 777, y: oy - 333 }, A, 28).x, g.pointerLocal(gx + 777, gy - 333, { x: ox + 777, y: oy - 333 }, A, 28).y, ext, A, M)
+        chk(hb.x === hb2.x && hb.y === hb2.y, `${mname} hub independent of the layout origin`)
+        if (A.x1 - A.x0 >= 2 * (ext + M) && A.y1 - A.y0 >= 2 * (ext + M)) {
+          chk(hb.x - ext >= A.x0 + M - 1e-9 && hb.x + ext <= A.x1 - M + 1e-9 && hb.y - ext >= A.y0 + M - 1e-9 && hb.y + ext <= A.y1 - M + 1e-9, `${mname} n=${cnt} bloom inside usable area at ${fx},${fy}`)
+          for (const p of lay) for (let k = 0; k <= 6; k++) {
+            const a = p.a0 + (p.a1 - p.a0) * k / 6, qx = hb.x + p.roH * Math.cos(a), qy = hb.y + p.roH * Math.sin(a)
+            chk(qx >= A.x0 + M - 1e-6 && qx <= A.x1 - M + 1e-6 && qy >= A.y0 + M - 1e-6 && qy <= A.y1 - M + 1e-6, `${mname} n=${cnt} petal edge inside`)
+          }
+          if (cnt === 6 && ox === 1280) { const R = ext - (T.driftMax || 0), cp = g.cardPlace(hb.x, hb.y, R, lay[cnt - 1].mid, 223, 172, 10, A, 12)
+          chk(cp.fits && cp.x >= A.x0 + 12 - 1e-9 && cp.y >= A.y0 + 12 - 1e-9 && cp.x + 223 <= A.x1 - 12 + 1e-9 && cp.y + 172 <= A.y1 - 12 + 1e-9, `${mname} n=${cnt} card inside @${fx},${fy}`) }
+        }
+      }
+    }
+  }
+  // a point outside the monitor (stale cursor read) still maps to a hub inside the usable area
+  { const A = g.area(960, 540), pl = g.pointerLocal(5000, -4000, { x: 1280, y: -140 }, A, 28); chk(pl.x === 960 - 28 && pl.y === 28, 'pointer off the monitor clamps inward') }
+  console.log(`monitors: ${n} checks over ${mons.length} sizes x ${origins.length} origins x ${insets.length} inset sets`)
 }
 console.log(`${checks} checks, ${fails} failures`); process.exit(fails ? 1 : 0)

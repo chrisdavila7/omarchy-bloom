@@ -1,5 +1,22 @@
 #!/bin/sh
 # Toggle Bloom through the running Omarchy shell.
+# If Bloom is not installed or enabled (the IPC target is missing), explain it instead of failing silently:
+# one line on stderr, plus one desktop notification per boot when there is no terminal (a key binding or gesture).
+id=${BLOOM_TOGGLE_ID:-io.github.chrisdavila7.bloom}   # BLOOM_TOGGLE_ID: test override of the plugin id
 sh_bin=$(command -v omarchy-shell || true)
 [ -n "$sh_bin" ] || sh_bin=/usr/share/omarchy/bin/omarchy-shell
-exec "$sh_bin" io.github.chrisdavila7.bloom toggle
+: "${OMARCHY_PATH:=/usr/share/omarchy}"; export OMARCHY_PATH
+out=$("$sh_bin" "$id" toggle 2>&1) && exit 0
+status=$?
+case "$out" in
+  *"Target not found"*)
+    msg="Bloom isn't installed or enabled. Remove this binding from ~/.config/hypr/bindings.lua or run: omarchy plugin add https://github.com/chrisdavila7/omarchy-bloom --enable"
+    echo "$msg" >&2
+    if [ ! -t 2 ] && command -v notify-send >/dev/null 2>&1; then
+      marker="${XDG_RUNTIME_DIR:-/tmp}/bloom-toggle-missing"   # the runtime dir is cleared at logout/reboot: once per boot
+      [ -e "$marker" ] || { : > "$marker" 2>/dev/null; notify-send -a Bloom "Bloom isn't installed or enabled" "Remove this binding from ~/.config/hypr/bindings.lua or run: omarchy plugin add https://github.com/chrisdavila7/omarchy-bloom --enable"; }
+    fi
+    exit 1 ;;
+  *) [ -z "$out" ] || echo "$out" >&2
+     exit "$status" ;;
+esac

@@ -7,6 +7,10 @@ import Quickshell.Wayland
 import qs.Commons as Host
 import "Geometry.js" as G
 import "ColumnGeometry.js" as CG
+import "Onboarding.js" as OB
+import "Pinned.js" as PN
+import "Undo.js" as UN
+import "Support.js" as SP
 
 // Bloom: a mouse-first workspace switcher grown from the cursor as one smoked-glass object.
 // A hub, a continuous ring of wedge petals (workspaces) and, on hover, window chips on the petal's outer edge.
@@ -283,7 +287,6 @@ Item {
         readonly property real wellLiftAlpha: 0.13     // white lift on the well glass while hovered (light, not an outline)
         readonly property real wellDropAlpha: 0.30     // accent wash on the well while a dragged window is over it
         readonly property real wellPress: 0.96         // well scale while pressed
-        readonly property int hintMaxOpens: 5          // first-run hints show during this many opens
         readonly property real captionW: 92            // vertical caption pill
         readonly property real captionH: 38
         readonly property real captionGap: 6           // pill to the column
@@ -343,6 +346,7 @@ Item {
         readonly property int pulseHoldMs: 450
         readonly property int flyMs: 260
         readonly property int toastMs: 2400
+        readonly property int undoToastMs: 5000        // a toast with Undo stays this long (pauses while hovered)
         readonly property int doneCloseMs: 310
         readonly property int reconcileMs: 700
         // ---- vertical layout (workspace column, after Omarchy's native Workspaces widget)
@@ -388,7 +392,7 @@ Item {
         readonly property int cardOutMs: 120       // InCubic
         readonly property int cardLabelPx: 13
         readonly property int segPx: 12
-        readonly property real segW: 66            // width of one segment
+        readonly property real segW: 74            // half of a segmented control (every row is segW * 2 + 4 = 152 px wide; 4 segments = 37 px each)
         readonly property int segMs: 180           // selection pill slide, OutCubic
         readonly property real pillAlpha: 0.14     // white selection pill
         // ---- layout morph (no overshoot)
@@ -476,53 +480,183 @@ Item {
         rimY = py
         morphAnim.stop(); morphAnim.from = vK; morphAnim.to = vert ? 1 : 0; morphAnim.start()
     }
-    // Hints setting (first-run hints in the well / caption): settings.json keys "hints" (bool, default true) and
-    // "hintOpens" (int: how many opens have shown hints). Hints show while hints is on and hintOpens < th.hintMaxOpens.
     property bool hintsOn: true
-    property int hintOpens: 0
-    property bool hintActive: false        // this open shows hints
-    property int hintVariant: 0            // 0: 'Hover to peek' / 'Click to switch', 1: 'Drag a window' / 'to move it', 2 (bloom only): 'Centre' / 'new workspace'
-    function setHints(on) {
-        if (on !== true && on !== false) return false
-        if (on !== hintsOn || (on && hintOpens !== 0)) {
-            hintsOn = on
-            if (on) { hintOpens = 0; if (shown && active) { hintVariant = 0; hintActive = true } }
-            else hintActive = false
-            persistSettings()
-        }
+    property int hintOpens: 0 // retained for compatibility
+    property var learned: OB.progress(null, false, false)
+    property var hintShows: OB.progress(null, false, true)
+    property bool hintReady: false
+    property var hintSeen: ({})
+    property bool ipcTriggerSeen: false
+    // Pinned workspaces: 'auto' (follows the Omarchy bar, see Pinned.js) | 3 | 5 | 10; settings.json key "pinned"
+    property var pinnedSetting: "auto"
+    property var barWsCount: null
+    readonly property int pinnedCount: PN.resolve(pinnedSetting, barWsCount)
+    readonly property string pinnedSource: pinnedSetting !== "auto" ? "setting" : barWsCount ? "bar" : "default"
+    function setPinned(v) {
+        const n = PN.valid(v)
+        if (n === null) return false
+        if (n !== pinnedSetting) { pinnedSetting = n; persistSettings(); reflowWorkspaces() }
         return true
     }
-    function beginHints() {
-        hintActive = hintsOn && hintOpens < th.hintMaxOpens
-        if (hintActive) { hintVariant = hintOpens % (lm === "vertical" ? 2 : 3); hintOpens += 1; persistSettings() }
+    // the open ring follows a changed count at once (ids are rebuilt from windows + the new pinned range)
+    function reflowWorkspaces() {
+        if (!shown || !active) return
+        hovered = -1; pressedIdx = -1; revealTimer.stop(); hideTimer.stop()
+        if (revealed >= 0) applyReveal(-1)
+        frozen = []; extendWorkspaces()
+        const ci = frozen.indexOf(currentWs)
+        anchorIdx = ci >= 0 ? ci : 0
+        const mid = ci >= 0 ? baseMid(ci) : -Math.PI / 2
+        aimRaw = mid; aimAngle = mid
+    }
+    FileView {
+        id: shellFile
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/shell.json"
+        watchChanges: true; printErrors: false
+        onFileChanged: reload()
+        onLoaded: root.barWsCount = PN.barCount(text())
+        onLoadFailed: root.barWsCount = null
+    }
+    // Unsupported setup (Bloom needs Hyprland >= 0.55 with a Lua config): probed once at start (Support.js)
+    property string supportState: "pending"      // pending | ok | unsupported | unknown
+    property string supportReason: ""
+    property string unsupportedNoticeFor: ""     // Bloom version the notification was shown for (settings.json)
+    property bool settingsReady: false
+    property bool welcomePending: false
+    property int supportTries: 0
+    readonly property bool unsupported: supportState === "unsupported"
+    readonly property string bloomVersion: manifest && manifest.version ? String(manifest.version) : "unknown"
+    function guardUnsupported() { if (!unsupported) return false; toast(SP.TITLE); return true }
+    function afterProbe() {
+        if (supportState === "pending" || !settingsReady) return
+        if (welcomePending) { welcomePending = false; if (!unsupported) welcome() }
+        if (unsupported && SP.shouldNotify(unsupportedNoticeFor, bloomVersion)) {
+            unsupportedNoticeFor = bloomVersion
+            Quickshell.execDetached(["notify-send", "-a", "Bloom", SP.TITLE, SP.message(supportReason)])
+            writeSettings()
+        }
+    }
+    Process {
+        id: supportProc
+        command: ["sh", "-c", 'command -v hyprctl >/dev/null 2>&1 || { echo nohyprctl; exit 0; }; timeout 3s hyprctl -j version 2>/dev/null; printf "\\n---\\n"; timeout 3s hyprctl eval "return 1" 2>&1']
+        stdout: StdioCollector { id: supportOut }
+        onExited: function () {
+            const r = SP.check(supportOut.text)
+            root.supportTries += 1
+            if (r.state === "unsupported" && r.reason !== "nohyprctl" && root.supportTries < 2) { supportRetry.restart(); return }   // a busy compositor can miss one probe
+            root.supportState = r.state; root.supportReason = r.reason
+            root.afterProbe()
+        }
+    }
+    Timer { id: supportRetry; interval: 3000; onTriggered: supportProc.running = true }
+    function learn(action) {
+        if (learned[action]) return
+        const next = Object.assign({}, learned); next[action] = true; learned = next; persistSettings()
+    }
+    function setHints(on) {
+        if (on !== true && on !== false) return false
+        hintReady = false
+        hintsOn = on
+        if (on) { learned = OB.progress(null, false, false); hintShows = OB.progress(null, false, true); hintSeen = ({}); hintOpens = 0 }
+        Qt.callLater(() => { hintReady = true })
+        persistSettings(); return true
+    }
+    function beginHints() { hintSeen = ({}); hintOpens += 1; persistSettings() }
+    readonly property string contextualHint: OB.hint(hintsOn, learned, hintShows, hintSeen,
+        hovered >= 0, hovered >= 0 && hovered !== settingsIndex && winCount(wsAt(hovered)) > 0,
+        hoverWell, settingsOpen || flying || !shown || !active || !hintReady, vert, dragging, placeEligible)
+    onContextualHintChanged: {
+        const key = contextualHint
+        if (!key || hintSeen[key]) return
+        Qt.callLater(() => {      // deferred: hintShows/hintSeen feed contextualHint itself (binding loop otherwise)
+            if (hintSeen[key]) return
+            const seen = Object.assign({}, hintSeen); seen[key] = true; hintSeen = seen
+            const counts = Object.assign({}, hintShows); counts[key] += 1; hintShows = counts
+            persistSettings()
+        })
+    }
+    // A drag is in progress, the pointer is on the revealed petal (or its chip corridor) but not over a chip yet, and
+    // some chip there accepts side-by-side placement (same rule as insertionAt).
+    readonly property bool placeEligible: {
+        if (!dragging || !chipsOpen || revealed < 0 || revealed === settingsIndex || insIdx >= 0) return false
+        if (!(hovered === revealed || inRevealRegion(px, py))) return false
+        const n = chipList.count; modes
+        for (let j = 0; j < n; j++) {
+            const w = chipList.get(j)
+            if (w.address !== dragAddr && !w.floating && !w.fullscreen && !w.grouped && modes[String(w.ws)] === "dwindle") return true
+        }
+        return false
     }
     function persistSettings() { settingsTimer.restart() }
     Timer { id: settingsTimer; interval: th.settingsDebounceMs; onTriggered: root.writeSettings() }
     function writeSettings() {
-        Quickshell.execDetached(["sh", "-c", 'mkdir -p "$1" && printf "%s\\n" "$2" > "$3.tmp" && mv "$3.tmp" "$3"', "sh", settingsDir, JSON.stringify({ layout: layoutMode, theme: themeMode, hints: hintsOn, hintOpens: hintOpens }), settingsPath])
+        Quickshell.execDetached(["sh", "-c", 'mkdir -p "$1" && printf "%s\\n" "$2" > "$3.tmp" && mv "$3.tmp" "$3"', "sh", settingsDir, JSON.stringify({ layout: layoutMode, theme: themeMode, hints: hintsOn, hintOpens: hintOpens, learned: learned, hintShows: hintShows, ipcTriggerSeen: ipcTriggerSeen, pinned: pinnedSetting, unsupportedNoticeFor: unsupportedNoticeFor }), settingsPath])
     }
     FileView {
         id: settingsFile
         path: root.settingsPath
         printErrors: false
         onLoaded: {
+            root.learned = OB.progress(null, true, false)
+            root.hintShows = OB.progress(null, true, true)
             try {
                 const o = JSON.parse(text())
                 if (root.validTheme(o.theme)) root.themeMode = o.theme
                 if (root.validLayout(o.layout)) { root.layoutMode = o.layout; root.applyLayout() }
+                root.learned = OB.progress(o.learned, true, false)
+                root.hintShows = OB.progress(o.hintShows, true, true)
+                root.ipcTriggerSeen = o.ipcTriggerSeen === true
+                const pv = PN.valid(o.pinned); root.pinnedSetting = pv === null ? "auto" : pv
+                root.unsupportedNoticeFor = typeof o.unsupportedNoticeFor === "string" ? o.unsupportedNoticeFor : ""
                 if (typeof o.hints === "boolean") root.hintsOn = o.hints
                 if (Number.isInteger(o.hintOpens) && o.hintOpens >= 0) root.hintOpens = o.hintOpens
             } catch (e) { console.warn("Bloom: settings.json: " + e) }
+            root.settingsReady = true; root.afterProbe()
         }
         // No settings file at all = a fresh install: say hello once (the file written below makes it never repeat)
-        onLoadFailed: function (error) { if (error === FileViewError.FileNotFound) root.welcome() }
+        onLoadFailed: function (error) { if (error === FileViewError.FileNotFound) root.welcomePending = true; root.settingsReady = true; root.afterProbe() }
     }
     // ---- trigger snippet + one-time welcome (Bloom never edits the user's config)
-    readonly property string triggerSnippet: 'o.bind("SUPER + mouse:274", "Bloom", "omarchy-shell io.github.chrisdavila7.bloom toggle")'
-    function copySnippet() {
-        Quickshell.execDetached(["wl-copy", triggerSnippet])
-        toast("Copied. Paste into ~/.config/hypr/bindings.lua")
+    property var detectedBinds: null
+    property var detectedTouchpad: null
+    property bool copyPending: false
+    // Lua binds are opaque to hyprctl (dispatcher "__lua"); a bind counts as Bloom's only by its description (see Onboarding.js).
+    readonly property string triggerStatus: detectedBinds && detectedBinds.confirmed ? detectedBinds.confirmed + " ✓"
+        : detectedBinds && detectedBinds.labeled ? detectedBinds.labeled + " ✓"
+        : ipcTriggerSeen ? "Gesture or script" : "Not set"
+    function detectTriggers() {
+        if (!devicesProc.running) devicesProc.running = true
+        if (!bindsProc.running) bindsProc.running = true
     }
+    function finishCopy() {
+        if (!copyPending || devicesProc.running || bindsProc.running) return
+        copyPending = false
+        // "--": the block starts with "--" (a Lua comment), which wl-copy would otherwise parse as an option
+        Quickshell.execDetached(["wl-copy", "--", OB.setup(detectedTouchpad === true, detectedBinds)])
+        toast("Copied. Paste into ~/.config/hypr/bindings.lua, then hyprctl reload")
+    }
+    function copySnippet() { copyPending = true; detectTriggers() }
+    Process {
+        id: devicesProc
+        command: ["timeout", "3s", "hyprctl", "-j", "devices"]
+        stdout: StdioCollector { id: devicesOut }
+        onExited: function(code) {
+            root.detectedTouchpad = null
+            if (code === 0) try { root.detectedTouchpad = OB.touchpad(JSON.parse(devicesOut.text)) } catch(e) {}
+            Qt.callLater(root.finishCopy)
+        }
+    }
+    Process {
+        id: bindsProc
+        command: ["timeout", "3s", "hyprctl", "-j", "binds"]
+        stdout: StdioCollector { id: bindsOut }
+        onExited: function(code) {
+            root.detectedBinds = null
+            if (code === 0) try { root.detectedBinds = OB.inspect(JSON.parse(bindsOut.text)) } catch(e) {}
+            Qt.callLater(root.finishCopy)
+        }
+    }
+    readonly property color widgetAccent: th.accent
     function welcome() {
         writeSettings()
         welcomeProc.running = true
@@ -530,16 +664,19 @@ Item {
     // notify-send with an action blocks (--wait) and prints the chosen action's name; the daemon advertises 'actions'
     Process {
         id: welcomeProc
-        command: ["notify-send", "-a", "Bloom", "--action=copy=Copy keybinding", "--wait", "Bloom is installed",
-                  "Add a trigger to open it, e.g. SUPER + Middle-click. See the README or use the snippet action."]
+        command: ["notify-send", "-a", "Bloom", "--action=try=Try it now", "--action=copy=Copy setup", "--wait", "Bloom is installed",
+                  "Open it from the bar icon, or try it now. You can also copy setup instructions."]
         stdout: StdioCollector { id: welcomeOut }
-        onExited: function () { if (welcomeOut.text.trim() === "copy") root.copySnippet() }
+        onExited: function () {
+            if (welcomeOut.text.trim() === "copy") root.copySnippet()
+            else if (welcomeOut.text.trim() === "try") root.openFocusedCenter()
+        }
     }
-    Component.onCompleted: { Quickshell.execDetached(["mkdir", "-p", root.settingsDir]); glyphProc.running = true }
+    Component.onCompleted: { Quickshell.execDetached(["mkdir", "-p", root.settingsDir]); glyphProc.running = true; detectTriggers(); supportProc.running = true }
     Component.onDestruction: if (settingsTimer.running) { settingsTimer.stop(); writeSettings() }
 
     // ------------------------------------------------------------------ state
-    readonly property int persistentWorkspaces: 5
+    readonly property int persistentWorkspaces: pinnedCount
     readonly property string backend: decodeURIComponent(String(Qt.resolvedUrl("backend.py")).replace(/^file:\/\//, ""))
     property bool shown: false           // panels mapped
     property bool active: false          // open target (false while folding)
@@ -786,17 +923,16 @@ Item {
         if (flying && dropSuccess) return { p: "Moving\u2026", s: "", kind: "drag" }
         if (dragging && dropInfo) {
             const d = dropInfo
-            if (d.well) return { p: "New workspace", s: "\u2192 " + d.dest, strong: true, kind: "drag" }
             if (d.success && d.placing) return { p: d.side === "l" ? "Place left" : "Place right", s: appName(chipList.get(d.idx).cls), kind: "drag" }
-            if (d.success) return { p: "Move to", s: wsName(d.dest), strong: true, kind: "drag" }
-            return { p: "Cancel", s: "", kind: "drag" }
+            if (d.well) return { p: "New workspace", s: "\u2192 " + d.dest, strong: true, kind: "drag" }
+            // The primary line is always what release does right now (dropPlan); the placement hint is only ever the second line.
+            const tip = contextualHint === "place" ? "or on a window" : ""
+            if (d.success) return tip ? { p: "Move to " + wsName(d.dest), s: tip, kind: "hint" } : { p: "Move to", s: wsName(d.dest), strong: true, kind: "drag" }
+            return { p: "Cancel", s: tip, kind: tip ? "hint" : "drag" }
         }
-        // hovering an item or the well: the item itself says what it is (number, pips, '+'), so the well stays plain
-        if (hintActive && hovered < 0 && !hoverWell && !settingsOpen) {
-            if (hintVariant === 0) return { p: "Hover to peek", s: "Click to switch", kind: "hint" }
-            if (hintVariant === 1) return { p: "Drag a window", s: "to move it", kind: "hint" }
-            return { p: "Centre", s: "new workspace", kind: "hint" }
-        }
+        if (contextualHint === "switch") return { p: "Hover to peek", s: "Click to switch", kind: "hint" }
+        if (contextualHint === "move") return { p: "Drag a window", s: "to move it", kind: "hint" }
+        if (contextualHint === "well") return { p: "Centre", s: "new workspace", kind: "hint" }
         return { p: "", s: "", kind: "rest" }
     }
     // New workspace id: the lowest number above the persistent ones that is not shown in the ring and has no windows
@@ -832,7 +968,7 @@ Item {
             if (!ws || ws.id <= 0 || String(ws.name).startsWith("special:")) continue
             list.push({ address: o.address, ws: ws.id, title: o.title || "", cls: o.class || "",
                         floating: !!o.floating, fullscreen: !!o.fullscreen,
-                        grouped: !!(o.grouped && o.grouped.length), x: o.at ? o.at[0] : 0, y: o.at ? o.at[1] : 0 })
+                        grouped: !!(o.grouped && o.grouped.length), x: o.at ? o.at[0] : 0, y: o.at ? o.at[1] : 0, w: o.size ? o.size[0] : 0, h: o.size ? o.size[1] : 0 })
         }
         list.sort((a, b) => a.ws - b.ws || a.x - b.x || a.y - b.y || (a.address < b.address ? -1 : 1))
         // optimistic moves stay applied until Hyprland confirms or they expire
@@ -840,7 +976,7 @@ Item {
         for (const w of list) {
             const o = ov[w.address]
             if (!o) continue
-            if (w.ws === o.ws) delete ov[w.address]
+            if (w.ws === o.ws) { if (o.action) learn(o.action); delete ov[w.address] }
             else if (now < o.until) w.ws = o.ws
             else { delete ov[w.address]; toast("Move didn't apply") }
         }
@@ -859,9 +995,14 @@ Item {
     function extendWorkspaces() {
         const ids = frozen.slice()
         let changed = false
-        if (ids.length === 0) { for (let i = 1; i <= persistentWorkspaces; i++) ids.push(i); changed = true }
+        if (ids.length === 0) {
+            const wl = []
+            for (const w of Hyprland.workspaces.values) wl.push({ id: w.id, monitor: w.monitor ? w.monitor.name : "" })
+            for (const i of PN.ringIds(persistentWorkspaces, wl, monitorName)) ids.push(i)
+            changed = true
+        }
         for (const w of windows) if (w.ws > persistentWorkspaces && !ids.includes(w.ws)) { ids.push(w.ws); changed = true }
-        if (currentWs > persistentWorkspaces && !ids.includes(currentWs)) { ids.push(currentWs); changed = true }
+        if (currentWs > 0 && !ids.includes(currentWs)) { ids.push(currentWs); changed = true }
         if (changed) { ids.sort((a, b) => a - b); frozen = ids }
     }
 
@@ -951,9 +1092,17 @@ Item {
     }
 
     // ------------------------------------------------------------ open / close
+    property real barAnchorX: -10000
+    property real barAnchorY: -10000
+    property real barAnchorSize: 0
+    function onBarAnchor(x, y) {
+        return Math.abs(x - barAnchorX) <= barAnchorSize / 2 && Math.abs(y - barAnchorY) <= barAnchorSize / 2
+    }
     function toggle() {
+        barAnchorSize = 0
         if (pending) return
         if (shown && active) { closeBloom(); return }
+        if (guardUnsupported()) return
         if (shown) { shown = false; clockAnim.stop() }
         beginOpen()
     }
@@ -962,14 +1111,38 @@ Item {
         Hyprland.refreshToplevels(); Hyprland.refreshWorkspaces(); Hyprland.refreshMonitors()
         cursorProc.running = true
     }
-    function openAt(cx, cy) {
-        const s = Quickshell.screens.find(x => cx >= x.x && cx < x.x + x.width && cy >= x.y && cy < x.y + x.height)
+    function openFocusedCenter() {
+        barAnchorSize = 0
+        if (guardUnsupported()) return
+        const m = Hyprland.focusedMonitor
+        const s = m ? Quickshell.screens.find(x => x.name === m.name) : null
+        if (!s) return
+        if (shown && active) closeBloom()
+        if (shown) { shown = false; clockAnim.stop() }
+        Hyprland.refreshToplevels(); Hyprland.refreshWorkspaces(); Hyprland.refreshMonitors()
+        openAt(s.x + s.width / 2, s.y + s.height / 2, s.name, false)
+    }
+    function toggleAt(cx, cy, screenName, withSettings, edge, barSize) {
+        if (pending) return
+        if (shown && active) { closeBloom(); return }
+        if (guardUnsupported()) return
+        if (shown) { shown = false; clockAnim.stop() }
+        Hyprland.refreshToplevels(); Hyprland.refreshWorkspaces(); Hyprland.refreshMonitors()
+        const screen = Quickshell.screens.find(x => x.name === screenName)
+        barAnchorX = screen ? cx - screen.x : -10000
+        barAnchorY = screen ? cy - screen.y : -10000
+        barAnchorSize = Math.max(0, Number(barSize) || 0)
+        openAt(cx, cy, screenName, withSettings, edge, barSize)
+    }
+    function openAt(cx, cy, screenName, withSettings, edge, barSize) {
+        hintReady = false
+        const s = screenName ? Quickshell.screens.find(x => x.name === screenName) : Quickshell.screens.find(x => cx >= x.x && cx < x.x + x.width && cy >= x.y && cy < x.y + x.height)
         if (!s) { console.warn("Bloom: cursor is not on a known screen"); pending = false; return }
         lm = layoutMode
         morphTimer.stop(); morphAnim.stop(); morphing = false; vK = vert ? 1 : 0
         targetScreen = s; monitorName = s.name; sw = s.width; sh = s.height
-        curX = Math.max(usable.x0 + th.hubR + 6, Math.min(usable.x1 - th.hubR - 6, cx - s.x))
-        curY = Math.max(usable.y0 + th.hubR + 6, Math.min(usable.y1 - th.hubR - 6, cy - s.y))
+        const pl = G.pointerLocal(cx, cy, s, usable, th.hubR + 6)
+        curX = pl.x; curY = pl.y
         px = curX; py = curY; driftX = 0; driftY = 0
         hovered = -1; hoverWell = false; pressedWell = false; pressedIdx = -1; pulse = -1; dragAddr = ""; dragging = false; flying = false; settingsOpen = false; dropInfo = null; dropSuccess = false
         beginHints()
@@ -978,14 +1151,26 @@ Item {
         aimRaw = -Math.PI / 2; aimAngle = aimRaw; aimHold = false
         revealed = -1; chipsOpen = false; chipList.clear(); leaveList.clear(); railLeaveList.clear(); vRailLeaveList.clear()
         rebuild(); reloadModes()
+        // An auto-hidden bar may reserve no space. Move the anchor inward by
+        // the full ring extent, so the switcher still clears the icon/bar.
+        if (edge) {
+            const distance = G.ringExtent(count, th) + th.edgeMargin + Math.max(0, Number(barSize) || 0) / 2
+            if (edge === "top") curY += distance
+            else if (edge === "bottom") curY -= distance
+            else if (edge === "left") curX += distance
+            else if (edge === "right") curX -= distance
+            px = curX; py = curY
+        }
         // start the aim ring on the current workspace's petal
         const ci = frozen.indexOf(currentWs)
         if (ci >= 0) { aimRaw = baseMid(ci); aimAngle = aimRaw }
         anchorIdx = ci >= 0 ? ci : 0
         rimY = curY
-        pending = false; active = true; shown = true; inputReady = true
+        pending = false; active = true; shown = true; inputReady = true; everOpened = true
         clockAnim.stop(); clockAnim.from = 0; clockAnim.to = clockTotal; clockAnim.duration = clockTotal; clockAnim.start()
         settleTimer.restart()
+        if (withSettings) openSettings()
+        Qt.callLater(() => { hintReady = true })
     }
     function closeBloom() {
         if (!shown || !active) return
@@ -1001,15 +1186,53 @@ Item {
 
     // ---------------------------------------------------------------- actions
     function hypr(code) { Hyprland.dispatch(code) }
-    function toast(msg) { toastText = msg; toastShown = shown; toastTimer.restart(); if (!shown) Quickshell.execDetached(["notify-send", "-a", "Bloom", msg]) }
+    // Toasts live in their own small overlay window (toastWin), so they survive Bloom closing and an Undo button in them is
+    // clickable; its input region is the pill alone. undoable toasts last th.undoToastMs and pause while hovered.
+    function toast(msg, undoable) {
+        const fm = Hyprland.focusedMonitor
+        const s = everOpened && targetScreen ? targetScreen : (fm ? Quickshell.screens.find(x => x.name === fm.name) : null) || Quickshell.screens[0]
+        if (!s) { Quickshell.execDetached(["notify-send", "-a", "Bloom", msg]); return }
+        if (!everOpened || s !== targetScreen) { monitorName = s.name; sw = s.width; sh = s.height }
+        toastScreen = s; toastText = msg; toastUndo = undoable === true
+        toastShown = true
+        toastTimer.interval = toastUndo ? th.undoToastMs : th.toastMs
+        toastTimer.restart()
+    }
+    property bool toastUndo: false
+    property var toastScreen: null
+    property bool everOpened: false
+    property var undoInfo: null                 // the most recent move: { addr, app, src, dest, prev, nb, dir }
+    function recordUndo(u, reason) { undoInfo = u; toast(UN.movedText(u.app, wsName(u.dest), reason), true) }
+    function doUndo() {
+        const u = undoInfo
+        toastTimer.stop(); toastShown = false
+        if (!u || undoProc.running || !UN.validArgs(u.addr, u.src, u.dest, u.prev, u.nb, u.dir)) { Qt.callLater(() => toast("Can't undo", false)); return }
+        undoInfo = null
+        undoProc.command = ["python3", "-B", backend, "undo", u.addr, String(u.src), String(u.dest), String(u.prev), u.nb || "-", u.dir || "-"]
+        undoProc.running = true
+    }
+    Process {
+        id: undoProc
+        stdout: StdioCollector { id: undoOut }
+        stderr: StdioCollector { id: undoErr }
+        onExited: function (code) {
+            let ok = false
+            if (code === 0) try { ok = JSON.parse(undoOut.text).result === "undone" } catch (e) {}
+            else console.warn("Bloom undo: " + undoErr.text)
+            root.toast(ok ? "Moved back" : "Can't undo", false)
+            if (ok) { Hyprland.refreshToplevels(); settleTimer.restart() }
+        }
+    }
     property int verifyWs: -1
-    function doSwitch(ws) {
+    property string verifyAction: "switch"
+    function doSwitch(ws, action) {
+        verifyAction = action || "switch"
         currentWs = ws
         hypr('hl.dsp.focus({ workspace = "' + ws + '" })')
         verifyWs = ws; verifyTimer.restart()
     }
     function applyMove(addr, ws, beforeAddr, side) {
-        const ov = Object.assign({}, overrides); ov[addr] = { ws: ws, until: Date.now() + th.reconcileMs }; overrides = ov
+        const ov = Object.assign({}, overrides); ov[addr] = { ws: ws, action: beforeAddr ? "" : "move", until: Date.now() + th.reconcileMs }; overrides = ov
         const list = windows.slice()
         const at = list.findIndex(w => w.address === addr)
         if (at < 0) return
@@ -1024,18 +1247,20 @@ Item {
         if (follow) currentWs = ws
         refreshTimer.restart()
     }
-    function doPlace(a, b, side) {
-        if (placeProc.running) { placeQueue.push([a, b, side]); return }   // one placement at a time; run the next on exit
-        runPlace(a, b, side)
+    function doPlace(a, b, side, undo) {
+        if (placeProc.running) { placeQueue.push([a, b, side, undo]); return }   // one placement at a time; run the next on exit
+        runPlace(a, b, side, undo)
     }
     property var placeQueue: []
-    function runPlace(a, b, side) {
+    property var placeUndo: null
+    function runPlace(a, b, side, undo) {
+        placeUndo = undo || null
         placeProc.command = ["python3", "-B", backend, "place", a, b, side]
         placeProc.running = true
     }
     function nextPlace() {
         const n = placeQueue.shift()
-        if (n) runPlace(n[0], n[1], n[2])
+        if (n) runPlace(n[0], n[1], n[2], n[3])
     }
 
     // ---------------------------------------------------------------- pointer
@@ -1048,6 +1273,7 @@ Item {
         hovered = -1; pressedIdx = -1; dragAddr = ""; dragWin = null
         revealTimer.stop(); hideTimer.stop()
         if (revealed >= 0) setReveal(-1)
+        detectTriggers()
         settingsOpen = true
     }
     function closeSettings() { settingsOpen = false }
@@ -1167,15 +1393,19 @@ Item {
             const addr = dragAddr
             let landX = x, landY = y, vanish = false
             if (success) {
+                const sw0 = windows.find(w => w.address === addr)
+                const nbr = sw0 && !sw0.floating ? UN.neighbor(sw0, windows.filter(w => w.ws === sw0.ws && w.address !== addr)) : null
+                const undo = { addr: addr, app: appName(dragWin.cls), src: dragSrcWs, dest: dest, prev: currentWs, nb: nbr ? nbr.address : "", dir: nbr ? nbr.dir : "" }
                 applyMove(addr, dest, placing ? targetAddr : "", side)
                 if (plan.well) {
+                    const ov = Object.assign({}, overrides); ov[addr].action = "well"; overrides = ov
                     // the new workspace joins the ring (stable-layout rule); the ring re-spaces, the new petal opens on the moved window
                     snapshotLeaving(); snapshotRail(); chipList.clear()
                     joinWs(dest); t = frozen.indexOf(dest)
                     hovered = -1; revealed = t; chipsOpen = true
                 } else if (t !== revealed) { hovered = t; snapshotLeaving(); snapshotRail(); chipList.clear(); revealed = t; chipsOpen = true }
                 syncChips()
-                if (placing) doPlace(addr, targetAddr, side); else doMove(addr, dest, shift)
+                if (placing) doPlace(addr, targetAddr, side, undo); else { doMove(addr, dest, shift); recordUndo(undo, "") }
                 pulse = t; pulseTimer.restart()
                 const j = chipIndexOf(addr)
                 if (j >= 0) { const c = chipPanel(j); landX = c.x; landY = c.y }
@@ -1198,7 +1428,7 @@ Item {
             else if (wellHitAt(x, y)) {
                 // centre well = new workspace (only if the press began there too, so a drag-out-and-release doesn't switch)
                 const id = newWsId()
-                if (wasWell && id > 0) { doSwitch(id); closeBloom() }
+                if (wasWell && id > 0) { doSwitch(id, "well"); closeBloom() }
             }
             else closeBloom()
         } else { dragAddr = ""; dragWin = null }
@@ -1207,11 +1437,16 @@ Item {
     // ---------------------------------------------------------------- plumbing
     IpcHandler {
         target: "io.github.chrisdavila7.bloom"
-        function toggle(): void { root.toggle() }
+        function toggle(): void { root.ipcTriggerSeen = true; root.persistSettings(); root.toggle() }
+        function toggleAt(x: string, y: string, screen: string, settings: string, edge: string, barSize: string): void {
+            const cx = Number(x), cy = Number(y)
+            if (isFinite(cx) && isFinite(cy)) root.toggleAt(cx, cy, screen, settings === "true", edge, Number(barSize))
+        }
         function layout(name: string): string { return root.setLayout(name) ? root.layoutMode : "error: layout must be bloom or vertical" }
         function theme(name: string): string { return root.setTheme(name) ? root.themeMode : "error: theme must be neutral or omarchy" }
         function hints(state: string): string { return root.setHints(state === "on" ? true : state === "off" ? false : null) ? (root.hintsOn ? "on" : "off") : "error: hints must be on or off" }
-        function status(): string { return JSON.stringify({open: root.shown && root.active, shown: root.shown, pending: root.pending, layout: root.layoutMode, theme: root.themeMode, hints: root.hintsOn, hintOpens: root.hintOpens, reducedMotion: root.th.reduced}) }
+        function pinned(value: string): string { return root.setPinned(value) ? String(root.pinnedSetting) : "error: pinned must be auto, 3, 5 or 10" }
+        function status(): string { return JSON.stringify({pinned: root.pinnedSetting, pinnedCount: root.pinnedCount, pinnedSource: root.pinnedSource, barWorkspaces: root.barWsCount, support: root.supportState, supportReason: root.supportReason, unsupportedNoticeFor: root.unsupportedNoticeFor, undoable: root.undoInfo !== null, version: root.bloomVersion, open: root.shown && root.active, shown: root.shown, pending: root.pending, layout: root.layoutMode, theme: root.themeMode, hints: root.hintsOn, hintOpens: root.hintOpens, learned: root.learned, hintShows: root.hintShows, ipcTriggerSeen: root.ipcTriggerSeen, triggerStatus: root.triggerStatus, touchpad: root.detectedTouchpad, triggerDetection: root.detectedBinds, reducedMotion: root.th.reduced}) }
     }
     Process {
         id: cursorProc
@@ -1228,13 +1463,18 @@ Item {
         stderr: StdioCollector { id: placeErr }
         onExited: function (code) {
             if (code !== 0) { root.toast("Couldn't place window"); console.warn("Bloom place: " + placeErr.text) }
-            else try { const r = JSON.parse(placeOut.text); if (r.result === "fallback") root.toast("Moved here (" + r.reason + ")") } catch (e) {}
+            else try {
+                const r = JSON.parse(placeOut.text)
+                if (r.result === "fallback") root.learn("move"); else if (r.result === "placed") root.learn("place")
+                if (root.placeUndo) root.recordUndo(root.placeUndo, r.result === "fallback" ? r.reason : "")
+                else if (r.result === "fallback") root.toast("Moved here (" + r.reason + ")")
+            } catch (e) {}
             Qt.callLater(root.nextPlace)
         }
     }
     Connections {
         target: Hyprland
-        function onRawEvent(event) { if (root.shown) eventTimer.restart() }
+        function onRawEvent(event) { if (root.shown) eventTimer.restart(); if (event && event.name === "configreloaded") root.detectTriggers() }
     }
     Timer { id: eventTimer; interval: th.eventDebounceMs; onTriggered: { Hyprland.refreshToplevels(); Hyprland.refreshWorkspaces(); Hyprland.refreshMonitors(); settleTimer.restart() } }
     Timer { id: settleTimer; interval: th.settleMs; onTriggered: if (root.shown) root.rebuild() }
@@ -1246,7 +1486,7 @@ Item {
     Timer { id: closeTimer; interval: th.doneCloseMs; onTriggered: root.closeBloom() }
     Timer { id: toastTimer; interval: th.toastMs; onTriggered: root.toastShown = false }
     Timer { id: verifyTimer; interval: th.reconcileMs
-        onTriggered: { const m = Hyprland.monitors.values.find(x => x.name === root.monitorName); if (m && root.currentOf(m) !== root.verifyWs) root.toast("Couldn't switch to workspace " + root.verifyWs) } }
+        onTriggered: { const m = Hyprland.monitors.values.find(x => x.name === root.monitorName); if (m && root.currentOf(m) === root.verifyWs) root.learn(root.verifyAction); else if (m) root.toast("Couldn't switch to workspace " + root.verifyWs) } }
     ParallelAnimation {
         id: flyAnim
         NumberAnimation { id: flyX; target: root; property: "gx"; duration: root.dur(th.flyMs); easing.type: Easing.OutBack; easing.overshoot: 1.4 }
@@ -1300,9 +1540,9 @@ Item {
         MouseArea {
             anchors.fill: parent
             hoverEnabled: true
-            acceptedButtons: Qt.LeftButton
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
             onPositionChanged: function (m) { root.pointerMoved(m.x, m.y, pressed) }
-            onPressed: function (m) { root.pointerPressed(m.x, m.y) }
+            onPressed: function (m) { if (root.onBarAnchor(m.x, m.y)) root.closeBloom(); else if (m.button === Qt.LeftButton) root.pointerPressed(m.x, m.y) }
             onReleased: function (m) { root.pointerReleased(m.x, m.y, (m.modifiers & Qt.ShiftModifier) !== 0) }
         }
 
@@ -2196,7 +2436,7 @@ Item {
             enabled: root.settingsOpen
             hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            onPressed: root.closeSettings()
+            onPressed: function(m) { if (root.onBarAnchor(m.x, m.y)) root.closeBloom(); else root.closeSettings() }
         }
         Rectangle {
             id: card
@@ -2241,13 +2481,15 @@ Item {
                     model: [
                         { key: "layout", label: "Layout", opts: [{ name: "bloom", label: "Bloom" }, { name: "vertical", label: "Vertical" }] },
                         { key: "theme", label: "Theme", opts: [{ name: "neutral", label: "Neutral" }, { name: "omarchy", label: "Omarchy" }] },
+                        { key: "pinned", label: "Pinned", opts: [{ name: "auto", label: "Auto" }, { name: "3", label: "3" }, { name: "5", label: "5" }, { name: "10", label: "10" }] },
                         { key: "hints", label: "Hints", opts: [{ name: "on", label: "On" }, { name: "off", label: "Off" }] },
-                        { key: "trigger", label: "Trigger", opts: [] }      // one button: copies the keybinding snippet
+                        { key: "trigger", label: "Trigger", opts: [] }      // status text + a Copy button (copies the setup block)
                     ]
                     delegate: Row {
                         id: setRow
                         required property var modelData
-                        readonly property string cur: modelData.key === "layout" ? root.layoutMode : modelData.key === "theme" ? root.themeMode : (root.hintsOn ? "on" : "off")
+                        readonly property string cur: modelData.key === "layout" ? root.layoutMode : modelData.key === "theme" ? root.themeMode : modelData.key === "pinned" ? String(root.pinnedSetting) : (root.hintsOn ? "on" : "off")
+                        readonly property real segw: (root.th.segW * 2) / Math.max(1, modelData.opts.length)   // every segmented control is 152 px wide (2 segments = 74 px, 4 = 37 px)
                         readonly property bool button: modelData.key === "trigger"
                         height: root.th.cardRow
                         spacing: 14
@@ -2262,11 +2504,11 @@ Item {
                         Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: root.th.segW * 2 + 4; height: 24
-                            Rectangle { anchors.fill: parent; radius: 8; color: Qt.rgba(0, 0, 0, 0.22) }
+                            Rectangle { visible: !setRow.button; anchors.fill: parent; radius: 8; color: Qt.rgba(0, 0, 0, 0.22) }
                             Rectangle {
                                 visible: !setRow.button
-                                y: 2; height: parent.height - 4; width: root.th.segW; radius: 6
-                                x: 2 + (setRow.button || setRow.cur === setRow.modelData.opts[1].name ? root.th.segW : 0)
+                                y: 2; height: parent.height - 4; width: setRow.segw; radius: 6
+                                x: 2 + Math.max(0, setRow.modelData.opts.findIndex(o => o.name === setRow.cur)) * setRow.segw
                                 color: Qt.rgba(1, 1, 1, root.th.pillAlpha)
                                 Behavior on x { NumberAnimation { duration: root.dur(root.th.segMs); easing.type: Easing.OutCubic } }
                             }
@@ -2275,7 +2517,7 @@ Item {
                                 delegate: Item {
                                     required property int index
                                     required property var modelData
-                                    x: 2 + index * root.th.segW; width: root.th.segW; height: parent.height
+                                    x: 2 + index * setRow.segw; width: setRow.segw; height: parent.height
                                     readonly property bool on: setRow.cur === modelData.name
                                     Text {
                                         anchors.centerIn: parent
@@ -2289,20 +2531,34 @@ Item {
                                         anchors.fill: parent; hoverEnabled: true
                                         onClicked: {
                                             const k = setRow.modelData.key, n = parent.modelData.name
-                                            if (k === "layout") root.setLayout(n); else if (k === "theme") root.setTheme(n); else root.setHints(n === "on")
+                                            if (k === "layout") root.setLayout(n); else if (k === "theme") root.setTheme(n); else if (k === "pinned") root.setPinned(n); else root.setHints(n === "on")
                                         }
                                     }
                                 }
                             }
-                            // single button (Trigger row), styled like a selected segment that lights on hover
-                            Rectangle {
+                            // Trigger row: the status as plain value text, and a compact one-segment "Copy" button (same control style)
+                            Text {
                                 visible: setRow.button
-                                x: 2; y: 2; width: parent.width - 4; height: parent.height - 4; radius: 6
-                                color: Qt.rgba(1, 1, 1, trigMouse.pressed ? root.th.pillAlpha * 1.6 : trigMouse.containsMouse ? root.th.pillAlpha * 1.25 : root.th.pillAlpha)
-                                Behavior on color { ColorAnimation { duration: root.dur(120) } }
+                                x: 2; width: parent.width - trigBtn.width - 8; height: parent.height
+                                verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9
+                                text: root.triggerStatus; textFormat: Text.PlainText
+                                color: root.triggerStatus === "Not set" ? root.th.accent : root.th.text
+                                opacity: root.triggerStatus === "Not set" ? 1 : 0.72
+                                font.family: root.th.font; font.pixelSize: root.th.segPx; font.weight: Font.Medium
+                            }
+                            Item {
+                                id: trigBtn
+                                visible: setRow.button
+                                anchors.right: parent.right; width: 48; height: parent.height
+                                Rectangle { anchors.fill: parent; radius: 8; color: Qt.rgba(0, 0, 0, 0.22) }
+                                Rectangle {
+                                    x: 2; y: 2; width: parent.width - 4; height: parent.height - 4; radius: 6
+                                    color: Qt.rgba(1, 1, 1, trigMouse.pressed ? root.th.pillAlpha * 1.6 : trigMouse.containsMouse ? root.th.pillAlpha * 1.25 : root.th.pillAlpha)
+                                    Behavior on color { ColorAnimation { duration: root.dur(120) } }
+                                }
                                 Text {
                                     anchors.centerIn: parent
-                                    text: "Copy snippet"; textFormat: Text.PlainText
+                                    text: "Copy"; textFormat: Text.PlainText
                                     color: root.th.text; opacity: trigMouse.containsMouse ? 1 : 0.85
                                     font.family: root.th.font; font.pixelSize: root.th.segPx; font.weight: Font.Medium
                                 }
@@ -2314,26 +2570,63 @@ Item {
             }
             Behavior on height { NumberAnimation { duration: root.dur(160); easing.type: Easing.OutCubic } }
         }
+    }
+    // ------------------------------------------------------------------ toast
+    // Its own layer window (not Bloom's panel): it outlives Bloom closing, and its input region is only the pill, so
+    // clicks anywhere else go to the desktop. Undo is a clickable element (Bloom never takes keyboard focus).
+    PanelWindow {
+        id: toastWin
+        visible: root.toastShown || toastPill.opacity > 0.01
+        screen: root.toastScreen
+        anchors { top: true; bottom: true; left: true; right: true }
+        color: "transparent"
+        exclusionMode: ExclusionMode.Ignore
+        mask: Region { item: toastPill }
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+        WlrLayershell.namespace: "bloom"
 
-        // toast
         Rectangle {
             id: toastPill
-            readonly property real wantY: root.vert ? (root.colLay.y + root.colLay.height + 14 + height <= root.usable.y1 - 12 ? root.colLay.y + root.colLay.height + 14 : root.colLay.y - 14 - height)
-                                                    : (root.hy < root.usable.y1 - 260 ? root.hy + 230 : root.hy - 230 - height)
-            x: Math.max(root.usable.x0 + 12, Math.min(root.usable.x1 - width - 12, root.vigX - width / 2))
+            readonly property bool anchored: root.everOpened && root.toastScreen === root.targetScreen
+            readonly property real wantY: !anchored ? root.usable.y1 - 90 - height
+                : root.vert ? (root.colLay.y + root.colLay.height + 14 + height <= root.usable.y1 - 12 ? root.colLay.y + root.colLay.height + 14 : root.colLay.y - 14 - height)
+                : (root.hy < root.usable.y1 - 260 ? root.hy + 230 : root.hy - 230 - height)
+            x: Math.max(root.usable.x0 + 12, Math.min(root.usable.x1 - width - 12, (anchored ? root.vigX : (root.usable.x0 + root.usable.x1) / 2) - width / 2))
             y: Math.max(root.usable.y0 + 12, Math.min(root.usable.y1 - height - 12, wantY)) + (root.toastShown ? 0 : 8)
-            width: toastLabel.implicitWidth + 28; height: 30; radius: 15
+            width: toastRow.implicitWidth + 28; height: 30; radius: 15
             color: Qt.rgba(root.th.glass.r, root.th.glass.g, root.th.glass.b, 0.82)
             border.width: 1; border.color: Qt.rgba(root.th.accent.r, root.th.accent.g, root.th.accent.b, 0.8)
             opacity: root.toastShown ? 1 : 0
             visible: opacity > 0.01
             Behavior on opacity { NumberAnimation { duration: root.dur(140) } }
             Behavior on y { NumberAnimation { duration: root.dur(160); easing.type: Easing.OutCubic } }
-            Text {
-                id: toastLabel
-                anchors.centerIn: parent
-                text: root.toastText; textFormat: Text.PlainText
-                color: root.th.text; font.family: root.th.font; font.pixelSize: root.th.labelPx + 1
+            // hovering the pill pauses its timer; leaving gives it 2 s more
+            MouseArea {
+                anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton
+                onEntered: if (root.toastShown) toastTimer.stop()
+                onExited: if (root.toastShown) { toastTimer.interval = 2000; toastTimer.restart() }
+            }
+            Row {
+                id: toastRow
+                x: 14; height: parent.height; spacing: 4
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.toastText; textFormat: Text.PlainText
+                    color: root.th.text; font.family: root.th.font; font.pixelSize: root.th.labelPx + 1
+                }
+                Item {
+                    visible: root.toastUndo
+                    width: undoText.implicitWidth + 20; height: parent.height
+                    Rectangle { anchors.centerIn: parent; width: parent.width - 6; height: 22; radius: 11; color: Qt.rgba(1, 1, 1, undoMouse.pressed ? 0.22 : undoMouse.containsMouse ? 0.16 : 0.08) }
+                    Text {
+                        id: undoText
+                        anchors.centerIn: parent
+                        text: "Undo"; textFormat: Text.PlainText
+                        color: root.th.accent; font.family: root.th.font; font.pixelSize: root.th.labelPx + 1; font.weight: Font.Medium
+                    }
+                    MouseArea { id: undoMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.doUndo() }
+                }
             }
         }
     }

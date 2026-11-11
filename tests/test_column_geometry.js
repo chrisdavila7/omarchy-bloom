@@ -11,7 +11,7 @@ const W = 1280, H = 800
 const A0 = { x0: 0, y0: 0, x1: W, y1: H }
 // geometry of counts 6 (5 ws + Settings) .. 11, with/without a guest group (Settings slot follows a separator)
 const cases = []
-for (const n of [6, 7, 8, 10, 11]) for (const guest of [-1, 5]) cases.push({ n, breaks: guest >= 0 && guest < n - 1 ? [guest, n - 1] : [n - 1] })
+for (const n of [4, 5, 6, 7, 8, 10, 11, 14]) for (const guest of [-1, 5]) cases.push({ n, breaks: guest >= 0 && guest < n - 1 ? [guest, n - 1] : [n - 1] })
 let layouts = 0
 for (const { n, breaks } of cases) {
   // rail center under pointer when unclamped
@@ -84,9 +84,9 @@ for (const { n, breaks } of cases) {
 
 // ---- settings card placement (vertical): beside the Settings slot, never over the column, always on screen -----
 {
-  const GAP = 10, M = 12, ch = 140
+  const GAP = 10, M = 12, ch = 172
   let n = 0, same = 0, other = 0
-  for (const w of [206, 240]) for (const { n: cnt, breaks } of cases) {
+  for (const w of [222, 240]) for (const { n: cnt, breaks } of cases) {
     for (const [px, py] of [[640, 400], [4, 4], [1276, 4], [4, 796], [1276, 796], [640, 2], [640, 798], [2, 400], [1278, 400], [100, 700], [1200, 100], [30, 400], [1250, 400]]) {
       for (const cur of [0, cnt - 1]) {
         const L = c.column(px, py, cnt, cur, A0, T, breaks), i = cnt - 1
@@ -106,7 +106,7 @@ for (const { n, breaks } of cases) {
     }
   }
   { // mirrored branch: force a column whose centre-facing side is too tight (direction pointing at the near edge)
-    const GAP = 10, M = 12, w = 206
+    const GAP = 10, M = 12, w = 222
     for (const [dir, px] of [[1, 1240], [-1, 40]]) {
       const L = Object.assign({}, c.column(px, 400, 7, 0, A0, T, [6]), { direction: dir }), i = 6
       const p = c.cardPlace(L, i, w, ch, GAP, A0, M)
@@ -120,8 +120,8 @@ for (const { n, breaks } of cases) {
   // measured card-to-slot gap on the real (centre) side, all corners / edges / centre
   { let worst = 0
     for (const [px, py] of [[640, 400], [4, 4], [1276, 4], [4, 796], [1276, 796], [640, 2], [640, 798], [2, 400], [1278, 400]]) for (const { n: cnt, breaks } of cases) {
-      const L = c.column(px, py, cnt, 0, A0, T, breaks), p = c.cardPlace(L, cnt - 1, 207, ch, GAP, A0, M)
-      const g2 = p.side > 0 ? p.x - (L.x + L.width) : L.x - (p.x + 207); worst = Math.max(worst, Math.abs(g2 - GAP))
+      const L = c.column(px, py, cnt, 0, A0, T, breaks), p = c.cardPlace(L, cnt - 1, 223, ch, GAP, A0, M)
+      const g2 = p.side > 0 ? p.x - (L.x + L.width) : L.x - (p.x + 223); worst = Math.max(worst, Math.abs(g2 - GAP))
       ok(Math.abs(g2 - GAP) < 1e-9, `card gap ${g2} @${px},${py}`)
     }
     console.log('vertical card gap deviates from cardGap by at most ' + worst.toFixed(3) + ' px') }
@@ -130,7 +130,7 @@ for (const { n, breaks } of cases) {
 // ---- reserved areas: column, chip rows and card stay inside the usable area (screen minus Omarchy's bar)
 {
   const insets = { 'left bar 48': [48, 0, 0, 0], 'left 36': [36, 0, 0, 0], 'top bar 30': [0, 30, 0, 0], 'left+top': [48, 30, 0, 0], 'right+bottom': [0, 0, 40, 28], 'all four': [36, 24, 36, 24] }
-  const M = 12, GAP = 10, ch = 140, cw = [207, 240]
+  const M = 12, GAP = 10, ch = 172, cw = [223, 240]
   let n = 0
   for (const [iname, [l, t, r, b]] of Object.entries(insets)) {
     const A = { x0: l, y0: t, x1: W - r, y1: H - b }
@@ -161,7 +161,35 @@ for (const { n, breaks } of cases) {
   // left bar: a column asked for at the very left edge sits right of the bar
   const A = { x0: 48, y0: 0, x1: W, y1: H }, L = c.column(4, 400, 7, 0, A, T, [6])
   ok(L.x === 48 + T.edgeMargin, 'left bar: column x = bar + margin')
-  ok(c.cardPlace(L, 6, 207, ch, GAP, A, M).x >= 48 + M, 'left bar: card clear of the bar')
+  ok(c.cardPlace(L, 6, 223, ch, GAP, A, M).x >= 48 + M, 'left bar: card clear of the bar')
   console.log(`reserved-area column checks: ${n} card placements over ${Object.keys(insets).length} inset sets`)
+}
+// ---- monitors: logical sizes from scales 1.0 / 1.25 / 1.5 / 2.0 and odd sizes, per-monitor reserved insets (everything is screen-local, so
+// layout origins never enter; the global->local conversion is tested in test_geometry.js)
+{
+  const sizes = [[1920, 1080], [1536, 864], [960, 540], [1280, 800], [2048, 1152], [1706.6667, 1066.6667], [1366, 768], [1707, 1067], [640, 360]]
+  const insets = [[0, 0, 0, 0], [48, 0, 0, 0], [0, 30, 0, 0], [0, 0, 40, 28], [36, 24, 36, 24]]
+  const M = 12, GAP = 10, ch = 172, cw = 223
+  let n = 0
+  for (const [w, h] of sizes) for (const [l, t, r, b] of insets) {
+    const A = { x0: l, y0: t, x1: w - r, y1: h - b }
+    for (const { n: cnt, breaks } of cases) for (const [fx, fy] of [[.5, .5], [0, 0], [1, 0], [0, 1], [1, 1], [.5, 0], [1, .5]]) {
+      const px = fx * w, py = fy * h, L = c.column(px, py, cnt, 0, A, T, breaks), tag = `${w}x${h} [${l},${t},${r},${b}] n=${cnt} @${fx},${fy}`
+      const tall = L.height <= A.y1 - A.y0 - 2 * T.edgeMargin + 1e-9
+      if (tall) {
+        ok(L.x >= A.x0 + T.edgeMargin - 1e-9 && L.x + L.width <= A.x1 - T.edgeMargin + 1e-9, `${tag} column x inside`)
+        ok(L.y >= A.y0 + T.edgeMargin - 1e-9 && L.y + L.height <= A.y1 - T.edgeMargin + 1e-9, `${tag} column y inside`)
+        const p = c.cardPlace(L, cnt - 1, cw, ch, GAP, A, M)
+        ok(p.x >= A.x0 + M - 1e-9 && p.x + cw <= A.x1 - M + 1e-9 && p.y >= A.y0 + M - 1e-9 && p.y + ch <= A.y1 - M + 1e-9, `${tag} card inside`)
+        ok(p.x + cw <= L.x + 1e-9 || p.x >= L.x + L.width - 1e-9, `${tag} card never over the column`)
+        for (const i of [0, cnt - 1]) for (const q of c.chipSlots(L, i, 5, A, T)) {
+          ok(q.x - T.chipSize / 2 >= A.x0 + T.edgeMargin - 1e-6 && q.x + T.chipSize / 2 <= A.x1 - T.edgeMargin + 1e-6, `${tag} chip x inside`)
+          ok(q.y - T.railWidth / 2 >= A.y0 + T.edgeMargin - 1e-6 && q.y + T.railWidth / 2 <= A.y1 - T.edgeMargin + 1e-6, `${tag} chip row inside`)
+        }
+        n++
+      } else ok(Math.abs(L.y - (A.y0 + T.edgeMargin)) < 1e-9, `${tag} column taller than the area starts at the top margin`)
+    }
+  }
+  console.log(`monitor sizes: ${n} column layouts over ${sizes.length} sizes x ${insets.length} inset sets`)
 }
 console.log(`column geometry: ${checks} checks, ${layouts} layouts, 0 failures`)
