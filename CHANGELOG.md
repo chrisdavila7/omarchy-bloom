@@ -6,12 +6,15 @@ Summary:
 
 - Bar icon: a five-dot Bloom widget (left-click opens, right-click opens Settings), sized to match first-party icons.
 - First run: Try it now / Copy setup notification, device-aware Copy setup block, Trigger status row, contextual hints that retire as you learn each action.
-- Safer moves: Undo toast, honest `Move to <n>` drag verb, pinned workspace count (`auto` | 3 | 5 | 10), unsupported-setup notice.
+- Safer moves: honest `Move to <n>` drag verb, pinned workspace count (`auto` | 3 | 5 | 10), unsupported-setup notice.
 - Multi-monitor: the ring lists only the workspaces of the monitor under the pointer; verified on a second output at several scales.
+- Follows your Hyprland look: open / close follow `layersIn` / `layersOut` (speed, bezier, enabled, with Hyprland's inheritance), the rest of the motion the `layers` leaf, plus `active_opacity`, shadow and blur; updated on config reload and picked up in the background at each open, so live `hyprctl eval` / HyprMod edits apply without a reload. Rounding, gaps and borders are not followed.
 - New marketplace preview with a trigger caption and a short demo loop (`assets/demo.webp`).
 
 Details:
 
+- Hyprland look: one batched read (`backend.py hypr`, a single `hyprctl --batch`) at start and on every `configreloaded`, new tested module `HyprLook.js`, `status.hypr`, IPC `reloadLook`. Durations scale by the `layers` speed over 3.81 (hover-type times clamped 0.5x-2x), eases use the leaf's bezier (Bloom's own overshoot is replaced by it), disabled animations behave as reduced motion; glass fills are multiplied by `active_opacity` (never under alpha 0.22) and densified when blur is weak or off (towards 0.85); a soft shadow follows `decoration:shadow` (alpha capped at 0.19, below the blur `ignore_alpha`). The ring's shadow scales and fades with the unfold. `hyprctl eval` fires no event, so each open re-reads in the background (cached values draw the first frame; changes crossfade, rate-limited to one read per 500 ms). See README, **Follows your Hyprland look**.
+- A successful move shows nothing extra beyond the petal pulse; only failures and fallbacks toast (`Couldn't place window`, `Moved here (<reason>)`, `Move didn't apply`, unsupported setup, Copy setup). The toast window is click-through.
 - Device-aware **Copy setup** (welcome notification and Settings Trigger button, one generator): one commented Lua block with an active 3-finger swipe-up gesture on touchpad machines, a `SUPER + mouse:274` bind (or the first free `SUPER + ALT` / `SUPER + CTRL` variant when it is bound to something that is not Bloom) and both blur rules. Never edits config.
 - Trigger row shows the detected binding (`Super + Middle ✓`, by the `Bloom` bind description since Lua binds are opaque), else `Gesture or script` once the toggle IPC was seen, else `Not set`.
 - Contextual switch/move/place/well hints learn independently, capped at eight shown opens each; the placement hint shows only during an eligible drag; Hints On resets progress. Existing settings migrate missing progress to learned; fresh installs start unlearned. Report progress and trigger evidence in IPC status.
@@ -19,14 +22,13 @@ Details:
 
 - Drag verb honesty: over an eligible petal the well's primary line is always `Move to <n>`; the placement hint (`or on a window`) is only the secondary line.
 - Settings Trigger row: label, status value and a compact single-line **Copy** button that fit the card.
-- Undo: `Moved <App> → <n>` toast with a clickable **Undo** (about 5 s, pauses on hover, works after Bloom closes, click-through elsewhere); `Can't undo` when stale.
 - Unsupported-setup detection (Hyprland < 0.55 or no Lua config): one notification per Bloom version (`unsupportedNoticeFor` in settings) and a toast on toggle or bar click.
-- Pinned workspaces: new key `pinned` (`auto` | 3 | 5 | 10, default `auto` = follows the Omarchy bar Workspaces count, 5 today), Settings row, IPC `pinned`, reported in `status` (`pinnedCount`, `pinnedSource`, `barWorkspaces`, `support`, `undoable`).
+- Pinned workspaces: new key `pinned` (`auto` | 3 | 5 | 10, default `auto` = follows the Omarchy bar Workspaces count, 5 today), Settings row, IPC `pinned`, reported in `status` (`pinnedCount`, `pinnedSource`, `barWorkspaces`, `support`).
 - `bin/bloom-toggle` explains a missing/disabled Bloom (stderr line, one notification per boot without a terminal). README documents removal, including that the bar icon is dropped with the plugin.
 
 - Multi-monitor: the ring/column now lists only the workspaces of the monitor under the pointer. Pinned slots that Hyprland placed on another monitor are no longer shown (they used to appear empty because their windows are on the other monitor, and a click pulled focus across); that monitor's own workspaces beyond the pinned range are added (`Pinned.ringIds`, tested). A single monitor is unchanged.
 - Pointer-to-screen conversion moved into `Geometry.pointerLocal` (global layout coords minus the screen origin, clamped to the usable area) and is tested with negative and non-zero origins, scales 1.0/1.25/1.5/2.0, odd logical sizes and per-monitor reserved insets (`tests/test_geometry.js`, `tests/test_column_geometry.js`).
-- Verified live on a temporary headless second output (right of, left of and above eDP-1; scales 1.0, 1.25, 1.6, 2.0; a 1707x1067 mode): both layouts, corners, Settings card, chips, drag with Undo toast and the bar icon (left/right click) all land on the clicked monitor. See README Known limitations for what is not covered.
+- Verified live on a temporary headless second output (right of, left of and above eDP-1; scales 1.0, 1.25, 1.6, 2.0; a 1707x1067 mode): both layouts, corners, Settings card, chips, drag and the bar icon (left/right click) all land on the clicked monitor. See README Known limitations for what is not covered.
 - Add an optional five-dot Bloom bar widget: left-click to toggle, right-click for Settings. Final size polish: dots 3.6 px (current 4.4 px), empty dots at 0.55 opacity, ring about 14 px across so it reads like the neighbouring glyphs.
 - New marketplace preview (1120x540) with a caption strip (open, hover, drag) and a bar-icon inset; add `assets/demo.webp`.
 - Add a Try it now action to the first-run welcome notification.

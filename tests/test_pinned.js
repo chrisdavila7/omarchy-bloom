@@ -1,6 +1,6 @@
 const fs = require('fs'), vm = require('vm'), assert = require('assert')
 function load(f) { const o = {}; vm.createContext(o); vm.runInContext(fs.readFileSync(f, 'utf8').replace('.pragma library', ''), o); return o }
-const P = load('Pinned.js'), U = load('Undo.js'), S = load('Support.js')
+const P = load('Pinned.js'), S = load('Support.js')
 // ---- Pinned
 assert.equal(P.valid('auto'), 'auto'); assert.equal(P.valid(3), 3); assert.equal(P.valid('10'), 10); assert.equal(P.valid(5), 5)
 for (const bad of [4, 0, '4', 'x', null, undefined, 11, 3.5, '3.5', true]) assert.equal(P.valid(bad), null, String(bad))
@@ -13,18 +13,6 @@ assert.equal(P.barCount(cfg({ id: 'omarchy.workspaces', count: 0 })), null)
 assert.equal(P.barCount(cfg({ id: 'omarchy.workspaces', count: 11 })), null)
 assert.equal(P.barCount(cfg({ id: 'omarchy.workspaces', count: '8' })), null)
 assert.equal(P.barCount('not json'), null); assert.equal(P.barCount('{}'), null)
-// ---- Undo.neighbor
-const A = { x: 10, y: 10, w: 500, h: 700 }
-assert.deepEqual(JSON.parse(JSON.stringify(U.neighbor(A, [{ address: '0x2', x: 520, y: 10, w: 500, h: 700 }]))), { address: '0x2', dir: 'l' })
-assert.deepEqual(JSON.parse(JSON.stringify(U.neighbor({ x: 520, y: 10, w: 500, h: 700 }, [{ address: '0x2', x: 10, y: 10, w: 500, h: 700 }]))), { address: '0x2', dir: 'r' })
-assert.equal(U.neighbor({ x: 10, y: 10, w: 1000, h: 300 }, [{ address: '0x3', x: 10, y: 320, w: 1000, h: 300 }]).dir, 'u')
-assert.equal(U.neighbor({ x: 10, y: 320, w: 1000, h: 300 }, [{ address: '0x3', x: 10, y: 10, w: 1000, h: 300 }]).dir, 'd')
-assert.equal(U.neighbor(A, []), null); assert.equal(U.neighbor(A, [{ address: '0x2', x: 520, y: 10, w: 500, h: 700, floating: true }]), null)
-assert.equal(U.neighbor(A, [{ address: '0x2', x: 900, y: 10, w: 100, h: 700 }]), null)     // not adjacent
-assert.equal(U.neighbor(A, [{ address: '0x4', x: 520, y: 10, w: 400, h: 100 }, { address: '0x5', x: 520, y: 120, w: 400, h: 590 }]).address, '0x5')  // longest shared edge
-assert.equal(U.movedText('Foot', 3), 'Moved Foot \u2192 3'); assert.equal(U.movedText('Foot', 3, 'floating'), 'Moved Foot \u2192 3 (floating)')
-assert(U.validArgs('0xab12', 1, 3, 1, '', '')); assert(U.validArgs('0xab12', 1, 3, 0, '0xcd', 'l'))
-assert(!U.validArgs('ab12', 1, 3, 1, '', '')); assert(!U.validArgs('0xab12', 0, 3, 1, '', '')); assert(!U.validArgs('0xab12', 1, 3, 1, '0xcd', 'x')); assert(!U.validArgs('0xab12', 1, 3, 1, 'zz', 'l'))
 // ---- Support
 const ver = v => JSON.stringify({ version: v, tag: 'v' + v })
 const sup = (v, e) => JSON.parse(JSON.stringify(S.check(ver(v) + '\n---\n' + e)))
@@ -41,7 +29,7 @@ assert.equal(S.check('').state, 'unknown'); assert.equal(S.check('garbage').stat
 assert.equal(S.parseVersion('v0.56.2')[1], 56); assert.equal(S.parseVersion('nope'), null)
 assert(S.message('version').indexOf('0.55') > 0); assert(S.message('nohyprctl').indexOf('hyprctl') >= 0); assert(S.message('lua').indexOf('Lua') >= 0)
 assert(S.shouldNotify('', '1.3.0')); assert(S.shouldNotify('1.2.0', '1.3.0')); assert(!S.shouldNotify('1.3.0', '1.3.0')); assert(S.shouldNotify('1.3.0', '')); assert(!S.shouldNotify('unknown', ''))
-console.log('pinned/undo/support ok')
+console.log('pinned/support ok')
 
 // ---- ringIds: the ring of one monitor
 {

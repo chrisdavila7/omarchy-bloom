@@ -9,8 +9,8 @@ import "Geometry.js" as G
 import "ColumnGeometry.js" as CG
 import "Onboarding.js" as OB
 import "Pinned.js" as PN
-import "Undo.js" as UN
 import "Support.js" as SP
+import "HyprLook.js" as HL
 
 // Bloom: a mouse-first workspace switcher grown from the cursor as one smoked-glass object.
 // A hub, a continuous ring of wedge petals (workspaces) and, on hover, window chips on the petal's outer edge.
@@ -19,6 +19,36 @@ Item {
     id: root
     property var shell: null
     property var manifest: null
+
+    // Soft outer shadow after Hyprland's decoration:shadow (range, render_power, colour, offset); nothing when it is disabled. Fill the
+    // parent's rounded silhouette (`radius`) as the parent: n nested outline rings beyond its edge with the falloff alpha, drawn once
+    // into one cached layer (no per-frame work), behind the parent's glass and nothing under it. Densest alpha < the blur ignore_alpha.
+    component SoftShadow: Item {
+        id: sh
+        property real radius: 12
+        readonly property var sd: root.look.shadow
+        readonly property int n: HL.shadowCount(sd.range)
+        readonly property real m: Math.ceil(sd.range + Math.max(Math.abs(sd.ox), Math.abs(sd.oy))) + 2
+        readonly property var alphas: HL.shadowAlphas(sd.alpha, sd.power, n)
+        visible: sd.enabled
+        z: -1
+        x: -m; y: -m; width: parent.width + 2 * m; height: parent.height + 2 * m
+        layer.enabled: visible
+        Repeater {
+            model: sh.visible ? sh.n : 0
+            delegate: Rectangle {
+                required property int index
+                readonly property real g: sh.sd.range * (index + 1) / sh.n      // outer edge, px beyond the silhouette
+                readonly property real g0: index === 0 ? -1 : sh.sd.range * index / sh.n   // inner edge (ring 1 starts 1 px under the glass edge)
+                x: sh.m - g + sh.sd.ox; y: sh.m - g + sh.sd.oy
+                width: sh.width - 2 * sh.m + 2 * g; height: sh.height - 2 * sh.m + 2 * g
+                radius: Math.min(sh.radius + g, Math.min(width, height) / 2)
+                color: "transparent"
+                border.width: g - g0
+                border.color: Qt.rgba(sh.sd.color.r, sh.sd.color.g, sh.sd.color.b, sh.alphas[index])
+            }
+        }
+    }
 
     // Context text (the living well / the vertical caption pill): up to two lines, crossfaded when it changes.
     // Two slots alternate: the incoming text is written to the hidden slot and the slots swap opacity.
@@ -35,7 +65,7 @@ Item {
         width: maxW
         opacity: on && (p !== "" || s !== "") ? 1 : 0
         visible: opacity > 0.005
-        Behavior on opacity { NumberAnimation { duration: root.fdur(root.th.wellTextMs); easing.type: Easing.OutCubic } }
+        Behavior on opacity { NumberAnimation { duration: root.fdur(root.th.wellTextMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
         Text {
             visible: sl.p !== ""
             width: parent.width; horizontalAlignment: Text.AlignHCenter
@@ -103,11 +133,11 @@ Item {
                 property real a0: ta0
                 property real a1: ta1
                 property real rr: tr
-                Behavior on a0 { enabled: ra.live && rs.armed; NumberAnimation { duration: root.dur(140); easing.type: Easing.OutCubic } }
-                Behavior on a1 { enabled: ra.live && rs.armed; NumberAnimation { duration: root.dur(140); easing.type: Easing.OutCubic } }
-                Behavior on rr { enabled: ra.live && rs.armed; NumberAnimation { duration: root.dur(140); easing.type: Easing.OutCubic } }
+                Behavior on a0 { enabled: ra.live && rs.armed; NumberAnimation { duration: root.dur(140); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                Behavior on a1 { enabled: ra.live && rs.armed; NumberAnimation { duration: root.dur(140); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                Behavior on rr { enabled: ra.live && rs.armed; NumberAnimation { duration: root.dur(140); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
                 property real rowK: row ? 1 : 0           // a row the petal no longer needs fades on its own
-                Behavior on rowK { NumberAnimation { duration: root.fdur(ra.th ? ra.th.chipFallMs : 120); easing.type: Easing.InCubic } }
+                Behavior on rowK { NumberAnimation { duration: root.fdur(ra.th ? ra.th.chipFallMs : 120); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
                 readonly property real pp: Math.max(0, Math.min(1, ra.p))
                 readonly property real sc: ra.th ? ra.th.chipSpawnScale + (1 - ra.th.chipSpawnScale) * pp : 1
                 readonly property real b: ra.th ? ra.th.boundary : 0
@@ -125,7 +155,7 @@ Item {
                 }
                 ShapePath {
                     strokeWidth: ra.th ? ra.th.railWidth * rs.sc : 0
-                    strokeColor: ra.th ? Qt.rgba(ra.th.glass.r, ra.th.glass.g, ra.th.glass.b, 0.66) : "transparent"
+                    strokeColor: ra.th ? Qt.rgba(ra.th.glass.r, ra.th.glass.g, ra.th.glass.b, root.ga(0.66)) : "transparent"
                     fillColor: "transparent"; capStyle: ShapePath.RoundCap
                     PathSvg { path: rs.last ? G.arcPath(rs.b, rs.b, rs.cr, rs.c0 - 0.02, rs.c1 + 0.02) : "" }
                 }
@@ -160,11 +190,11 @@ Item {
                 property real yy: ty
                 property real xa: tx0
                 property real xb: tx1
-                Behavior on yy { enabled: rr.live && rb.armed; NumberAnimation { duration: root.dur(140); easing.type: Easing.OutCubic } }
-                Behavior on xa { enabled: rr.live && rb.armed; NumberAnimation { duration: root.dur(140); easing.type: Easing.OutCubic } }
-                Behavior on xb { enabled: rr.live && rb.armed; NumberAnimation { duration: root.dur(140); easing.type: Easing.OutCubic } }
+                Behavior on yy { enabled: rr.live && rb.armed; NumberAnimation { duration: root.dur(140); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                Behavior on xa { enabled: rr.live && rb.armed; NumberAnimation { duration: root.dur(140); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                Behavior on xb { enabled: rr.live && rb.armed; NumberAnimation { duration: root.dur(140); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
                 property real rowK: row ? 1 : 0
-                Behavior on rowK { NumberAnimation { duration: root.fdur(rr.th ? rr.th.chipFallMs : 120); easing.type: Easing.InCubic } }
+                Behavior on rowK { NumberAnimation { duration: root.fdur(rr.th ? rr.th.chipFallMs : 120); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
                 readonly property real pp: Math.max(0, Math.min(1, rr.p))
                 readonly property real sc: rr.th ? rr.th.chipSpawnScale + (1 - rr.th.chipSpawnScale) * pp : 1
                 readonly property real cy: rr.spawnY + (yy - rr.spawnY) * pp
@@ -176,7 +206,7 @@ Item {
                 y: cy - hh / 2; height: hh
                 radius: hh / 2
                 opacity: pp * rowK
-                color: rr.th ? Qt.rgba(rr.th.glass.r, rr.th.glass.g, rr.th.glass.b, 0.66) : "transparent"
+                color: rr.th ? Qt.rgba(rr.th.glass.r, rr.th.glass.g, rr.th.glass.b, root.ga(0.66)) : "transparent"
                 border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.20)
             }
         }
@@ -189,7 +219,7 @@ Item {
         // Reduced motion: Omarchy's own switch (Host.Style.reduceMotion = Hyprland animations off). Every animation
         // duration goes through root.dur() (0 when reduced); open/close become one short fade, with no unfold stagger,
         // overshoot or pointer drift.
-        readonly property bool reduced: Host.Style.reduceMotion === true
+        readonly property bool reduced: Host.Style.reduceMotion === true || !root.look.animated   // Hyprland's `layers` animation (or all animations) off = reduced motion too
         readonly property int reducedFadeMs: 80
         readonly property int reducedChipMs: 90   // chips / bands / settings card fade in reduced motion
         readonly property real hubR: 22
@@ -242,7 +272,7 @@ Item {
         readonly property color neutralAccent: "#e4e8ed"
         // accent + glass crossfade when the Theme setting flips
         property color accent: matchTheme ? themeAccentLegible : neutralAccent
-        Behavior on accent { ColorAnimation { duration: root.dur(root.theme.themeMs); easing.type: Easing.OutCubic } }
+        Behavior on accent { ColorAnimation { duration: root.dur(root.theme.themeMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
         readonly property color text: "#e4e8ed"
         // smoked-glass base: dark enough to read as glass, light enough to stay legible in both themes
         readonly property color glassBase: "#343434"
@@ -250,7 +280,7 @@ Item {
         property color glass: matchTheme
             ? Qt.rgba(glassBase.r + (themeAccentLegible.r - glassBase.r) * glassTintMix, glassBase.g + (themeAccentLegible.g - glassBase.g) * glassTintMix, glassBase.b + (themeAccentLegible.b - glassBase.b) * glassTintMix, 1)
             : glassBase
-        Behavior on glass { ColorAnimation { duration: root.dur(root.theme.themeMs); easing.type: Easing.OutCubic } }
+        Behavior on glass { ColorAnimation { duration: root.dur(root.theme.themeMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
         readonly property int themeMs: 180         // Theme setting colour crossfade, OutCubic
         readonly property color errorText: "#e08a84"   // error red (reserved; no error toast yet)
         readonly property real glassOccupied: 0.66
@@ -325,10 +355,21 @@ Item {
         readonly property int numberPx: 15
         readonly property int labelPx: 11
         // motion (ms)
-        readonly property real overshoot: 1.2      // easeOutBack s ~ 1.05 peak
-        readonly property int petalMs: reduced ? reducedFadeMs : 120
-        readonly property int stagger: reduced ? 0 : 12
-        readonly property int closeMs: reduced ? reducedFadeMs : 120
+        // Hyprland look (root.look): every duration below is scaled by Hyprland's `layers` animation speed / 3.81 (its default),
+        // and every ease-out / ease-in uses that leaf's bezier (th.curve). Hover-type response times use hoverScale (clamped 0.5x-2x).
+        // Open / close follow Hyprland's own in / out leaves, like it animates layers: the unfold uses layersIn (speed, bezier, enabled), the
+        // fold layersOut, each inherited through layers -> global. root.phaseReduced / phaseScale are latched when a phase starts (open or close).
+        readonly property real animScale: root.look.scale
+        readonly property var curve: root.look.curve
+        readonly property real scaleIn: root.look.inn.scale
+        readonly property real scaleOut: root.look.out.scale
+        readonly property var curveIn: root.look.inn.curve
+        readonly property var curveOut: root.look.out.curve
+        readonly property bool reducedIn: Host.Style.reduceMotion === true || !root.look.animatedIn      // layersIn (or all animations) off: faded open
+        readonly property bool reducedOut: Host.Style.reduceMotion === true || !root.look.animatedOut    // layersOut off: faded close
+        readonly property real petalMs: root.phaseReduced ? reducedFadeMs : 120 * scaleIn
+        readonly property real stagger: root.phaseReduced ? 0 : 12 * scaleIn
+        readonly property real closeMs: reducedOut ? reducedFadeMs : 120 * scaleOut
         readonly property int hoverMs: 100
         readonly property int pressMs: 70
         readonly property int aimMs: 160
@@ -346,7 +387,6 @@ Item {
         readonly property int pulseHoldMs: 450
         readonly property int flyMs: 260
         readonly property int toastMs: 2400
-        readonly property int undoToastMs: 5000        // a toast with Undo stays this long (pauses while hovered)
         readonly property int doneCloseMs: 310
         readonly property int reconcileMs: 700
         // ---- vertical layout (workspace column, after Omarchy's native Workspaces widget)
@@ -356,8 +396,7 @@ Item {
         readonly property real separator: 8        // gap before the guest group and before Settings
         readonly property real colRadius: 12       // outer corners of each group
         readonly property real colInnerRadius: 3   // corners between neighbouring slots
-        readonly property real colOvershoot: 0.5   // restrained easeOutBack (bloom: overshoot)
-        readonly property int colStagger: reduced ? 0 : 14       // ms per slot away from the current one
+        readonly property real colStagger: root.phaseReduced ? 0 : 14 * scaleIn       // ms per slot away from the current one
         readonly property int colNumberPx: 17
         readonly property int colGearPx: 18           // vertical Settings gear
         readonly property int colGlyphPx: 10          // current slot's layout glyph (badge): ~60% of the numeral cap height once drawn
@@ -405,6 +444,44 @@ Item {
         readonly property int morphWaitMs: 170     // chips + bands retract first (chipFallMs + margin)
     }
     readonly property QtObject th: theme
+
+    // ---------------------------------------------------------------- Hyprland look
+    // One batched read (`backend.py hypr` = a single hyprctl --batch: animation leaves + beziers, active_opacity, shadow, blur) at
+    // startup, after every Hyprland config reload (rawEvent `configreloaded`) and in the background after each open (refreshLook: `hyprctl eval`,
+    // which HyprMod uses for live edits, fires no event at all). An open always draws from the cached look first, never waiting for the read. HyprLook.js resolves it into
+    // root.look: animation scale + curve, glass opacity / blur density (root.ga) and the shadow. Until the first answer (or if
+    // hyprctl fails) the look is Bloom's own: scale 1, easeOutQuint, no opacity change, no shadow, strong blur.
+    property var hyprRaw: null
+    property string hyprSig: ""
+    readonly property var look: HL.resolve(hyprRaw)
+    function reloadLook() { if (!hyprProc.running) hyprProc.running = true; else hyprAgain = true }
+    property bool hyprAgain: false
+    property real lastLookRead: 0
+    // Background re-read at each open: never overlaps a running read and is rate-limited, so rapid toggles spawn at most one process per 500 ms.
+    // A changed answer replaces hyprRaw: durations and curves apply from the next animation, fill alpha / blur density crossfade (fillOpacity, fillBlur).
+    function refreshLook() { if (hyprProc.running || Date.now() - lastLookRead < 500) return; reloadLook() }
+    // glass fill inputs, eased so a live change (HyprMod) crossfades the open Bloom instead of jumping
+    property real fillOpacity: look.opacity
+    property real fillBlur: look.blurStrength
+    Behavior on fillOpacity { NumberAnimation { duration: root.dur(200); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+    Behavior on fillBlur { NumberAnimation { duration: root.dur(200); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+    // glass fill alpha for a Bloom base alpha: blur density, then active_opacity, never under the blur threshold (HyprLook.fill)
+    function ga(base) { return HL.fill({ opacity: fillOpacity, blurStrength: fillBlur }, base) }
+    // same without the blur-density boost (the seams: near-black hairlines that must stay hairlines)
+    function gs(base) { return HL.fill({ opacity: fillOpacity, blurStrength: fillBlur }, base, true) }
+    Process {
+        id: hyprProc
+        command: ["python3", "-B", root.backend, "hypr"]
+        stdout: StdioCollector { id: hyprOut }
+        stderr: StdioCollector { id: hyprErr }
+        onExited: function (code) {
+            root.lastLookRead = Date.now()
+            if (code === 0 && hyprOut.text !== root.hyprSig) try { const v = JSON.parse(hyprOut.text); root.hyprSig = hyprOut.text; root.hyprRaw = v } catch (e) { console.warn("Bloom look: " + e) }
+            else if (code !== 0) console.warn("Bloom look: " + hyprErr.text)
+            if (root.hyprAgain) { root.hyprAgain = false; root.reloadLook() }
+        }
+    }
+    Timer { id: lookTimer; interval: 150; onTriggered: root.reloadLook() }   // a reload fires several events: read once
     FontLoader { id: interFont; source: Qt.resolvedUrl("assets/fonts/Inter-Variable.ttf") }
 
     // ---- glyph font. Omarchy's bar draws the layout glyphs (U+F14FB / U+F0765 / U+F0536) and Bloom the gear (U+F0493) in
@@ -459,7 +536,7 @@ Item {
     // ---- morph: vK = how vertical the drawn switcher is (0 bloom .. 1 vertical), animated; lm flips at the start
     property real vK: 0
     property bool morphing: false
-    NumberAnimation { id: morphAnim; target: root; property: "vK"; duration: root.dur(root.th.morphMs); easing.type: Easing.OutCubic
+    NumberAnimation { id: morphAnim; target: root; property: "vK"; duration: root.dur(root.th.morphMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve
         onFinished: { root.morphing = false; if (root.shown && root.active && root.lm !== root.layoutMode) root.requestMorph() } }
     Timer { id: morphTimer; interval: th.morphWaitMs; onTriggered: root.startMorph() }
     function requestMorph() {
@@ -672,7 +749,7 @@ Item {
             else if (welcomeOut.text.trim() === "try") root.openFocusedCenter()
         }
     }
-    Component.onCompleted: { Quickshell.execDetached(["mkdir", "-p", root.settingsDir]); glyphProc.running = true; detectTriggers(); supportProc.running = true }
+    Component.onCompleted: { Quickshell.execDetached(["mkdir", "-p", root.settingsDir]); glyphProc.running = true; detectTriggers(); supportProc.running = true; reloadLook() }
     Component.onDestruction: if (settingsTimer.running) { settingsTimer.stop(); writeSettings() }
 
     // ------------------------------------------------------------------ state
@@ -682,7 +759,8 @@ Item {
     property bool active: false          // open target (false while folding)
     property bool pending: false
     property real clock: 0               // animation clock in ms; drives every unfold
-    readonly property real clockTotal: th.reduced ? th.reducedFadeMs : vert ? Math.max(colDistance(0), colDistance(itemCount - 1)) * th.colStagger + th.petalMs : (count - 1) * th.stagger + th.petalMs
+    property bool phaseReduced: false    // the running open / close is the short fade (latched at open and at close; see closeBloom)
+    readonly property real clockTotal: phaseReduced ? th.reducedFadeMs : vert ? Math.max(colDistance(0), colDistance(itemCount - 1)) * th.colStagger + th.petalMs : (count - 1) * th.stagger + th.petalMs
     property var targetScreen: null
     property string monitorName: ""
     // curX/curY = the pointer at open (kept 28 px from the edge). The vertical layout is centred on it; the bloom's hub (bhx/bhy)
@@ -786,7 +864,7 @@ Item {
     }
     readonly property var colLay: CG.column(hx, hy, itemCount, anchorIdx, usable, th, colBreaks)
     property real rimY: 0               // smoothed pointer y driving the vertical rim catch
-    Behavior on rimY { NumberAnimation { duration: root.dur(th.aimMs); easing.type: Easing.OutCubic } }
+    Behavior on rimY { NumberAnimation { duration: root.hdur(th.aimMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
     readonly property real vigX: hx + (colLay.x + colLay.width / 2 - hx) * vK
     readonly property real vigY: hy + (colLay.y + colLay.height / 2 - hy) * vK
     // layout glyph of the current workspace, read natively (files under ~/.local/state/omarchy/workspace-layouts)
@@ -816,23 +894,36 @@ Item {
     // reduced motion: the unfold collapses to one short fade (prog stays 1, opacity follows the clock)
     // the plain-symbol fallback gear (no Nerd Font installed) is a small glyph in text fonts: draw it larger so it matches the cog's visual size
     function gearPx(px) { return glyphOk ? px : Math.round(px * th.gearFallbackScale) }
-    function dur(ms) { return th.reduced ? 0 : ms }
+    // durations: dur() follows the full Hyprland animation scale, hdur() (hover / press / rim catch / aim) the clamped one
+    function dur(ms) { return th.reduced ? 0 : ms * th.animScale }
+    function hdur(ms) { return th.reduced ? 0 : ms * look.hoverScale }
     // reduced motion keeps a short fade (th.reducedChipMs) for things that appear / disappear (chips, bands, settings card) instead of popping
-    function fdur(ms) { return th.reduced ? th.reducedChipMs : ms }
-    function openFade(prog, k) { return th.reduced ? Math.max(0, Math.min(1, clock / Math.max(1, clockTotal))) : Math.max(0, Math.min(1, prog * k)) }
-    function easeOutBack(t, ov) { const s = ov === undefined ? th.overshoot : ov; t = t - 1; return 1 + (s + 1) * t * t * t + s * t * t }
+    function fdur(ms) { return th.reduced ? th.reducedChipMs : ms * th.animScale }
+    function openFade(prog, k) { return phaseReduced ? Math.max(0, Math.min(1, clock / Math.max(1, clockTotal))) : Math.max(0, Math.min(1, prog * k)) }
+    // Shadows appear once the unfold is nearly done and leave first on close (they are drawn at the settled silhouette)
+    readonly property real shadowK: Math.max(0, Math.min(1, (clock / Math.max(1, clockTotal) - 0.6) / 0.4))
+    // the column's groups (slots joined by hairlines; separators between groups): each is one glass silhouette
+    readonly property var colGroups: {
+        const L = colLay, out = []
+        let st = 0
+        for (let i = 1; i <= L.count; i++) if (i === L.count || L.isBreak[i]) { out.push({ y: L.y + L.offsets[st], h: L.offsets[i - 1] + L.size - L.offsets[st] }); st = i }
+        return out
+    }
+    // Unfold easing: Hyprland's layersIn bezier (th.curveIn) forward when opening; closing mirrors layersOut's (1 - ease(1 - t)) so the
+    // petals leave fast and settle softly into the hub, like Hyprland's own layer close. If the bezier itself overshoots (y > 1) so does the unfold.
+    function unfoldEase(t) { return active ? HL.ease(th.curveIn, t) : 1 - HL.ease(th.curveOut, 1 - t) }
     function colDistance(i) {
         const c = CG.itemCenter(colLay, i)
         return c ? Math.abs(c.y - (colLay.y + colLay.height / 2)) / (th.slotSize + th.slotGap) : 0
     }
     function petalProg(i, clk) {
-        if (th.reduced) return 1
+        if (phaseReduced) return 1
         if (vert) {   // column: slots unfold outward from the rail center
             const tv = Math.max(0, Math.min(1, (clk - colDistance(i) * th.colStagger) / th.petalMs))
-            return active ? easeOutBack(tv, th.colOvershoot) : tv * tv * (3 - 2 * tv)
+            return unfoldEase(tv)
         }
         const t = Math.max(0, Math.min(1, (clk - i * th.stagger) / th.petalMs))
-        return active ? easeOutBack(t) : t * t * (3 - 2 * t)
+        return unfoldEase(t)
     }
     function baseMid(i) { const b = arc.span / count; return arc.start + arc.dir * (i + 0.5) * b }
     function wsAt(i) { return i === frozen.length ? -1 : frozen[i] }   // the last item is Settings (no workspace)
@@ -1167,10 +1258,11 @@ Item {
         anchorIdx = ci >= 0 ? ci : 0
         rimY = curY
         pending = false; active = true; shown = true; inputReady = true; everOpened = true
+        phaseReduced = th.reducedIn
         clockAnim.stop(); clockAnim.from = 0; clockAnim.to = clockTotal; clockAnim.duration = clockTotal; clockAnim.start()
         settleTimer.restart()
         if (withSettings) openSettings()
-        Qt.callLater(() => { hintReady = true })
+        Qt.callLater(() => { hintReady = true; root.refreshLook() })
     }
     function closeBloom() {
         if (!shown || !active) return
@@ -1179,6 +1271,9 @@ Item {
         dragging = false; dragAddr = ""; flying = false; pressedIdx = -1; hoverWell = false; pressedWell = false; dropInfo = null
         revealTimer.stop(); hideTimer.stop(); swapTimer.stop()
         chipsOpen = false
+        // the fold is a layersOut animation: if it differs in kind from the open (fade vs unfold) keep the same fraction of the other clock
+        const frac = Math.max(0, Math.min(1, clock / Math.max(1, clockTotal)))
+        if (phaseReduced !== th.reducedOut) { phaseReduced = th.reducedOut; clock = frac * clockTotal }
         clockAnim.stop(); clockAnim.from = clock; clockAnim.to = 0; clockAnim.duration = th.closeMs * Math.max(0.3, clock / clockTotal); clockAnim.start()
     }
     NumberAnimation { id: clockAnim; target: root; property: "clock"; easing.type: Easing.Linear
@@ -1186,43 +1281,20 @@ Item {
 
     // ---------------------------------------------------------------- actions
     function hypr(code) { Hyprland.dispatch(code) }
-    // Toasts live in their own small overlay window (toastWin), so they survive Bloom closing and an Undo button in them is
-    // clickable; its input region is the pill alone. undoable toasts last th.undoToastMs and pause while hovered.
-    function toast(msg, undoable) {
+    // Toasts (errors, fallbacks, unsupported setup, Copy setup) live in their own small overlay window (toastWin), so they
+    // survive Bloom closing; it takes no input (click-through).
+    function toast(msg) {
         const fm = Hyprland.focusedMonitor
         const s = everOpened && targetScreen ? targetScreen : (fm ? Quickshell.screens.find(x => x.name === fm.name) : null) || Quickshell.screens[0]
         if (!s) { Quickshell.execDetached(["notify-send", "-a", "Bloom", msg]); return }
         if (!everOpened || s !== targetScreen) { monitorName = s.name; sw = s.width; sh = s.height }
-        toastScreen = s; toastText = msg; toastUndo = undoable === true
+        toastScreen = s; toastText = msg
         toastShown = true
-        toastTimer.interval = toastUndo ? th.undoToastMs : th.toastMs
+        toastTimer.interval = th.toastMs
         toastTimer.restart()
     }
-    property bool toastUndo: false
     property var toastScreen: null
     property bool everOpened: false
-    property var undoInfo: null                 // the most recent move: { addr, app, src, dest, prev, nb, dir }
-    function recordUndo(u, reason) { undoInfo = u; toast(UN.movedText(u.app, wsName(u.dest), reason), true) }
-    function doUndo() {
-        const u = undoInfo
-        toastTimer.stop(); toastShown = false
-        if (!u || undoProc.running || !UN.validArgs(u.addr, u.src, u.dest, u.prev, u.nb, u.dir)) { Qt.callLater(() => toast("Can't undo", false)); return }
-        undoInfo = null
-        undoProc.command = ["python3", "-B", backend, "undo", u.addr, String(u.src), String(u.dest), String(u.prev), u.nb || "-", u.dir || "-"]
-        undoProc.running = true
-    }
-    Process {
-        id: undoProc
-        stdout: StdioCollector { id: undoOut }
-        stderr: StdioCollector { id: undoErr }
-        onExited: function (code) {
-            let ok = false
-            if (code === 0) try { ok = JSON.parse(undoOut.text).result === "undone" } catch (e) {}
-            else console.warn("Bloom undo: " + undoErr.text)
-            root.toast(ok ? "Moved back" : "Can't undo", false)
-            if (ok) { Hyprland.refreshToplevels(); settleTimer.restart() }
-        }
-    }
     property int verifyWs: -1
     property string verifyAction: "switch"
     function doSwitch(ws, action) {
@@ -1247,27 +1319,25 @@ Item {
         if (follow) currentWs = ws
         refreshTimer.restart()
     }
-    function doPlace(a, b, side, undo) {
-        if (placeProc.running) { placeQueue.push([a, b, side, undo]); return }   // one placement at a time; run the next on exit
-        runPlace(a, b, side, undo)
+    function doPlace(a, b, side) {
+        if (placeProc.running) { placeQueue.push([a, b, side]); return }   // one placement at a time; run the next on exit
+        runPlace(a, b, side)
     }
     property var placeQueue: []
-    property var placeUndo: null
-    function runPlace(a, b, side, undo) {
-        placeUndo = undo || null
+    function runPlace(a, b, side) {
         placeProc.command = ["python3", "-B", backend, "place", a, b, side]
         placeProc.running = true
     }
     function nextPlace() {
         const n = placeQueue.shift()
-        if (n) runPlace(n[0], n[1], n[2], n[3])
+        if (n) runPlace(n[0], n[1], n[2])
     }
 
     // ---------------------------------------------------------------- pointer
     // ---- settings card
     property bool settingsOpen: false
     property real settingsK: settingsOpen ? 1 : 0
-    Behavior on settingsK { NumberAnimation { duration: root.fdur(root.settingsOpen ? root.th.cardInMs : root.th.cardOutMs); easing.type: root.settingsOpen ? Easing.OutCubic : Easing.InCubic } }
+    Behavior on settingsK { NumberAnimation { duration: root.fdur(root.settingsOpen ? root.th.cardInMs : root.th.cardOutMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
     function openSettings() {
         if (!shown || !active || settingsOpen) return
         hovered = -1; pressedIdx = -1; dragAddr = ""; dragWin = null
@@ -1393,9 +1463,6 @@ Item {
             const addr = dragAddr
             let landX = x, landY = y, vanish = false
             if (success) {
-                const sw0 = windows.find(w => w.address === addr)
-                const nbr = sw0 && !sw0.floating ? UN.neighbor(sw0, windows.filter(w => w.ws === sw0.ws && w.address !== addr)) : null
-                const undo = { addr: addr, app: appName(dragWin.cls), src: dragSrcWs, dest: dest, prev: currentWs, nb: nbr ? nbr.address : "", dir: nbr ? nbr.dir : "" }
                 applyMove(addr, dest, placing ? targetAddr : "", side)
                 if (plan.well) {
                     const ov = Object.assign({}, overrides); ov[addr].action = "well"; overrides = ov
@@ -1405,7 +1472,7 @@ Item {
                     hovered = -1; revealed = t; chipsOpen = true
                 } else if (t !== revealed) { hovered = t; snapshotLeaving(); snapshotRail(); chipList.clear(); revealed = t; chipsOpen = true }
                 syncChips()
-                if (placing) doPlace(addr, targetAddr, side, undo); else { doMove(addr, dest, shift); recordUndo(undo, "") }
+                if (placing) doPlace(addr, targetAddr, side); else doMove(addr, dest, shift)
                 pulse = t; pulseTimer.restart()
                 const j = chipIndexOf(addr)
                 if (j >= 0) { const c = chipPanel(j); landX = c.x; landY = c.y }
@@ -1446,7 +1513,8 @@ Item {
         function theme(name: string): string { return root.setTheme(name) ? root.themeMode : "error: theme must be neutral or omarchy" }
         function hints(state: string): string { return root.setHints(state === "on" ? true : state === "off" ? false : null) ? (root.hintsOn ? "on" : "off") : "error: hints must be on or off" }
         function pinned(value: string): string { return root.setPinned(value) ? String(root.pinnedSetting) : "error: pinned must be auto, 3, 5 or 10" }
-        function status(): string { return JSON.stringify({pinned: root.pinnedSetting, pinnedCount: root.pinnedCount, pinnedSource: root.pinnedSource, barWorkspaces: root.barWsCount, support: root.supportState, supportReason: root.supportReason, unsupportedNoticeFor: root.unsupportedNoticeFor, undoable: root.undoInfo !== null, version: root.bloomVersion, open: root.shown && root.active, shown: root.shown, pending: root.pending, layout: root.layoutMode, theme: root.themeMode, hints: root.hintsOn, hintOpens: root.hintOpens, learned: root.learned, hintShows: root.hintShows, ipcTriggerSeen: root.ipcTriggerSeen, triggerStatus: root.triggerStatus, touchpad: root.detectedTouchpad, triggerDetection: root.detectedBinds, reducedMotion: root.th.reduced}) }
+        function reloadLook(): string { root.reloadLook(); return "ok" }
+        function status(): string { return JSON.stringify({pinned: root.pinnedSetting, pinnedCount: root.pinnedCount, pinnedSource: root.pinnedSource, barWorkspaces: root.barWsCount, support: root.supportState, supportReason: root.supportReason, unsupportedNoticeFor: root.unsupportedNoticeFor, version: root.bloomVersion, open: root.shown && root.active, shown: root.shown, pending: root.pending, layout: root.layoutMode, theme: root.themeMode, hints: root.hintsOn, hintOpens: root.hintOpens, learned: root.learned, hintShows: root.hintShows, ipcTriggerSeen: root.ipcTriggerSeen, triggerStatus: root.triggerStatus, touchpad: root.detectedTouchpad, triggerDetection: root.detectedBinds, reducedMotion: root.th.reduced, hypr: Object.assign({loaded: root.hyprRaw !== null}, HL.summary(root.look))}) }
     }
     Process {
         id: cursorProc
@@ -1466,15 +1534,14 @@ Item {
             else try {
                 const r = JSON.parse(placeOut.text)
                 if (r.result === "fallback") root.learn("move"); else if (r.result === "placed") root.learn("place")
-                if (root.placeUndo) root.recordUndo(root.placeUndo, r.result === "fallback" ? r.reason : "")
-                else if (r.result === "fallback") root.toast("Moved here (" + r.reason + ")")
+                if (r.result === "fallback") root.toast("Moved here (" + r.reason + ")")
             } catch (e) {}
             Qt.callLater(root.nextPlace)
         }
     }
     Connections {
         target: Hyprland
-        function onRawEvent(event) { if (root.shown) eventTimer.restart(); if (event && event.name === "configreloaded") root.detectTriggers() }
+        function onRawEvent(event) { if (root.shown) eventTimer.restart(); if (event && event.name === "configreloaded") { root.detectTriggers(); lookTimer.restart() } }
     }
     Timer { id: eventTimer; interval: th.eventDebounceMs; onTriggered: { Hyprland.refreshToplevels(); Hyprland.refreshWorkspaces(); Hyprland.refreshMonitors(); settleTimer.restart() } }
     Timer { id: settleTimer; interval: th.settleMs; onTriggered: if (root.shown) root.rebuild() }
@@ -1489,8 +1556,8 @@ Item {
         onTriggered: { const m = Hyprland.monitors.values.find(x => x.name === root.monitorName); if (m && root.currentOf(m) === root.verifyWs) root.learn(root.verifyAction); else if (m) root.toast("Couldn't switch to workspace " + root.verifyWs) } }
     ParallelAnimation {
         id: flyAnim
-        NumberAnimation { id: flyX; target: root; property: "gx"; duration: root.dur(th.flyMs); easing.type: Easing.OutBack; easing.overshoot: 1.4 }
-        NumberAnimation { id: flyY; target: root; property: "gy"; duration: root.dur(th.flyMs); easing.type: Easing.OutBack; easing.overshoot: 1.4 }
+        NumberAnimation { id: flyX; target: root; property: "gx"; duration: root.dur(th.flyMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve }
+        NumberAnimation { id: flyY; target: root; property: "gy"; duration: root.dur(th.flyMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve }
         NumberAnimation { id: flyFade; target: root; property: "fadeGhost"; duration: root.dur(th.flyMs); easing.type: Easing.InQuad }
         onFinished: { root.flying = false; root.dragAddr = ""; root.dragWin = null; root.fadeGhost = 1; root.syncChips() }
     }
@@ -1552,7 +1619,19 @@ Item {
             x: root.hx + root.driftX
             y: root.hy + root.driftY
             visible: root.vK < 0.999
-            readonly property real hubProg: root.th.reduced ? 1 : root.active ? root.easeOutBack(Math.min(1, root.clock / root.th.petalMs)) : Math.min(1, root.clock / root.th.petalMs)
+            readonly property real hubProg: root.phaseReduced ? 1 : root.unfoldEase(Math.min(1, root.clock / root.th.petalMs))
+
+            // soft shadow of the ring's outer silhouette: one cached disc at the settled outer radius, scaled and faded with the unfold
+            // (the same eased progress as the petals' outer edge, hub radius -> settled radius), so it grows with the ring instead of popping in
+            Item {
+                readonly property real rr: root.lay.length > 0 ? root.lay[0].ro : root.th.outerR
+                readonly property real k: root.phaseReduced ? 1 : Math.min(1.1, root.unfoldEase(Math.min(1, root.clock / Math.max(1, root.clockTotal))))
+                x: -rr; y: -rr; width: rr * 2; height: rr * 2
+                scale: (root.th.hubR + (rr - root.th.hubR) * k) / rr
+                opacity: (root.phaseReduced ? Math.max(0, Math.min(1, root.clock / Math.max(1, root.clockTotal))) : Math.max(0, Math.min(1, k))) * (1 - root.vK)
+                visible: root.look.shadow.enabled && opacity > 0.01
+                SoftShadow { radius: parent.rr }
+            }
 
             // petals
             Repeater {
@@ -1576,14 +1655,14 @@ Item {
                     property real drop: (!settings && root.dragging && isHover && wid !== root.dragSrcWs) ? 1 : 0
                     property real pul: root.pulse === index ? 1 : 0
                     property real rim: isHover ? 1 : 0
-                    Behavior on hov { NumberAnimation { duration: root.dur(root.th.hoverMs); easing.type: Easing.OutCubic } }
-                    Behavior on rim { NumberAnimation { duration: root.dur(pet.isHover ? root.th.rimCatchInMs : root.th.rimCatchOutMs); easing.type: pet.isHover ? Easing.OutCubic : Easing.InCubic } }
-                    Behavior on cur { NumberAnimation { duration: root.dur(root.th.hoverMs * 2); easing.type: Easing.OutCubic } }
+                    Behavior on hov { NumberAnimation { duration: root.hdur(root.th.hoverMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                    Behavior on rim { NumberAnimation { duration: root.hdur(pet.isHover ? root.th.rimCatchInMs : root.th.rimCatchOutMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                    Behavior on cur { NumberAnimation { duration: root.dur(root.th.hoverMs * 2); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
                     Behavior on occ { NumberAnimation { duration: root.dur(root.th.hoverMs * 2) } }
-                    Behavior on emp { NumberAnimation { duration: root.dur(root.th.colEmptyMs); easing.type: Easing.OutCubic } }
-                    Behavior on press { NumberAnimation { duration: root.dur(root.th.pressMs); easing.type: Easing.OutCubic } }
-                    Behavior on drop { NumberAnimation { duration: root.dur(root.th.hoverMs); easing.type: Easing.OutCubic } }
-                    Behavior on pul { NumberAnimation { duration: root.dur(root.th.pulseMs); easing.type: Easing.OutCubic } }
+                    Behavior on emp { NumberAnimation { duration: root.dur(root.th.colEmptyMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                    Behavior on press { NumberAnimation { duration: root.hdur(root.th.pressMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                    Behavior on drop { NumberAnimation { duration: root.hdur(root.th.hoverMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                    Behavior on pul { NumberAnimation { duration: root.dur(root.th.pulseMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
                     readonly property real p: Math.min(prog, 1.1)
                     readonly property real rIn: root.th.hubR * 0.9 + (g.ri + press * 1.5 - root.th.hubR * 0.9) * p
                     readonly property real rOut: root.th.hubR + (g.ro + root.th.hoverGrow * hov + pul * 4 - press * 3 - root.th.hubR) * p
@@ -1626,13 +1705,13 @@ Item {
                         // glass seam (the hairline gaps between petals), blurred like the glass
                         ShapePath {
                             strokeWidth: -1; fillRule: ShapePath.OddEvenFill
-                            fillColor: Qt.rgba(0, 0, 0, root.th.seamAlpha)
+                            fillColor: Qt.rgba(0, 0, 0, root.gs(root.th.seamAlpha))
                             PathSvg { path: pet.seam }
                         }
                         // smoked glass body
                         ShapePath {
                             strokeWidth: -1
-                            fillColor: Qt.rgba(root.th.glass.r + root.th.hoverLift * pet.hov - root.th.emptyShade * pet.emp, root.th.glass.g + root.th.hoverLift * 1.1 * pet.hov - root.th.emptyShade * pet.emp, root.th.glass.b + root.th.hoverLift * 1.3 * pet.hov - root.th.emptyShade * pet.emp, pet.fillA)
+                            fillColor: Qt.rgba(root.th.glass.r + root.th.hoverLift * pet.hov - root.th.emptyShade * pet.emp, root.th.glass.g + root.th.hoverLift * 1.1 * pet.hov - root.th.emptyShade * pet.emp, root.th.glass.b + root.th.hoverLift * 1.3 * pet.hov - root.th.emptyShade * pet.emp, root.ga(pet.fillA))
                             PathSvg { path: pet.d }
                         }
                         // accent wash while a window is dragged over this petal
@@ -1798,9 +1877,9 @@ Item {
                 property real hk: root.hoverWell && !root.dragging && !root.flying && !root.settingsOpen ? 1 : 0
                 property real dk: root.dragging && root.dropInfo && root.dropInfo.well ? 1 : 0
                 property real pk: root.pressedWell && root.hoverWell ? 1 : 0
-                Behavior on hk { NumberAnimation { duration: root.dur(root.th.hoverMs); easing.type: Easing.OutCubic } }
-                Behavior on dk { NumberAnimation { duration: root.dur(root.th.hoverMs); easing.type: Easing.OutCubic } }
-                Behavior on pk { NumberAnimation { duration: root.dur(root.th.pressMs); easing.type: Easing.OutCubic } }
+                Behavior on hk { NumberAnimation { duration: root.hdur(root.th.hoverMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                Behavior on dk { NumberAnimation { duration: root.hdur(root.th.hoverMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                Behavior on pk { NumberAnimation { duration: root.hdur(root.th.pressMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
                 scale: 1 - (1 - root.th.wellPress) * pk
                 Shape {
                     anchors.fill: parent
@@ -1811,11 +1890,11 @@ Item {
                             centerX: well.r; centerY: well.r; focalX: centerX; focalY: centerY
                             centerRadius: well.rf
                             // quadratic ramp toward the rim: smooth, no visible ring where the density starts
-                            GradientStop { position: 0.0; color: Qt.rgba(root.th.wellFillColor.r, root.th.wellFillColor.g, root.th.wellFillColor.b, root.th.wellFillAlpha) }
-                            GradientStop { position: 0.5; color: Qt.rgba(root.th.wellFillColor.r, root.th.wellFillColor.g, root.th.wellFillColor.b, root.th.wellFillAlpha + (root.th.wellFillRimAlpha - root.th.wellFillAlpha) * 0.0625) }
-                            GradientStop { position: 0.75; color: Qt.rgba(root.th.wellFillColor.r, root.th.wellFillColor.g, root.th.wellFillColor.b, root.th.wellFillAlpha + (root.th.wellFillRimAlpha - root.th.wellFillAlpha) * 0.25) }
-                            GradientStop { position: 0.9; color: Qt.rgba(root.th.wellFillColor.r, root.th.wellFillColor.g, root.th.wellFillColor.b, root.th.wellFillAlpha + (root.th.wellFillRimAlpha - root.th.wellFillAlpha) * 0.64) }
-                            GradientStop { position: 1.0; color: Qt.rgba(root.th.wellFillColor.r, root.th.wellFillColor.g, root.th.wellFillColor.b, root.th.wellFillRimAlpha) }
+                            GradientStop { position: 0.0; color: Qt.rgba(root.th.wellFillColor.r, root.th.wellFillColor.g, root.th.wellFillColor.b, root.ga(root.th.wellFillAlpha)) }
+                            GradientStop { position: 0.5; color: Qt.rgba(root.th.wellFillColor.r, root.th.wellFillColor.g, root.th.wellFillColor.b, root.ga(root.th.wellFillAlpha + (root.th.wellFillRimAlpha - root.th.wellFillAlpha) * 0.0625)) }
+                            GradientStop { position: 0.75; color: Qt.rgba(root.th.wellFillColor.r, root.th.wellFillColor.g, root.th.wellFillColor.b, root.ga(root.th.wellFillAlpha + (root.th.wellFillRimAlpha - root.th.wellFillAlpha) * 0.25)) }
+                            GradientStop { position: 0.9; color: Qt.rgba(root.th.wellFillColor.r, root.th.wellFillColor.g, root.th.wellFillColor.b, root.ga(root.th.wellFillAlpha + (root.th.wellFillRimAlpha - root.th.wellFillAlpha) * 0.64)) }
+                            GradientStop { position: 1.0; color: Qt.rgba(root.th.wellFillColor.r, root.th.wellFillColor.g, root.th.wellFillColor.b, root.ga(root.th.wellFillRimAlpha)) }
                         }
                         PathSvg { path: well.circFill }
                     }
@@ -1909,6 +1988,15 @@ Item {
             visible: root.vK > 0.001
             x: root.driftX; y: root.driftY
             Repeater {
+                model: root.look.shadow.enabled && (root.vK > 0.001 || root.vert) ? root.colGroups : []
+                delegate: Item {
+                    required property var modelData
+                    x: root.colLay.x; y: modelData.y; width: root.colLay.size; height: modelData.h
+                    opacity: root.shadowK * root.vK
+                    SoftShadow { radius: root.th.colRadius }
+                }
+            }
+            Repeater {
                 model: root.vK > 0.001 || root.vert ? root.itemCount : 0
                 delegate: Item {
                     id: sl
@@ -1927,14 +2015,14 @@ Item {
                     property real drop: (!special && root.dragging && isHover && wid !== root.dragSrcWs) ? 1 : 0
                     property real pul: root.pulse === index ? 1 : 0
                     property real rim: isHover ? 1 : 0
-                    Behavior on hov { NumberAnimation { duration: root.dur(root.th.hoverMs); easing.type: Easing.OutCubic } }
-                    Behavior on rim { NumberAnimation { duration: root.dur(sl.isHover ? root.th.rimCatchInMs : root.th.rimCatchOutMs); easing.type: sl.isHover ? Easing.OutCubic : Easing.InCubic } }
-                    Behavior on cur { NumberAnimation { duration: root.dur(root.th.hoverMs * 2); easing.type: Easing.OutCubic } }
+                    Behavior on hov { NumberAnimation { duration: root.hdur(root.th.hoverMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                    Behavior on rim { NumberAnimation { duration: root.hdur(sl.isHover ? root.th.rimCatchInMs : root.th.rimCatchOutMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                    Behavior on cur { NumberAnimation { duration: root.dur(root.th.hoverMs * 2); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
                     Behavior on occ { NumberAnimation { duration: root.dur(root.th.hoverMs * 2) } }
-                    Behavior on emp { NumberAnimation { duration: root.dur(root.th.colEmptyMs); easing.type: Easing.OutCubic } }
-                    Behavior on press { NumberAnimation { duration: root.dur(root.th.colPressMs); easing.type: Easing.OutCubic } }
-                    Behavior on drop { NumberAnimation { duration: root.dur(root.th.hoverMs); easing.type: Easing.OutCubic } }
-                    Behavior on pul { NumberAnimation { duration: root.dur(root.th.pulseMs); easing.type: Easing.OutCubic } }
+                    Behavior on emp { NumberAnimation { duration: root.dur(root.th.colEmptyMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                    Behavior on press { NumberAnimation { duration: root.hdur(root.th.colPressMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                    Behavior on drop { NumberAnimation { duration: root.hdur(root.th.hoverMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                    Behavior on pul { NumberAnimation { duration: root.dur(root.th.pulseMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
                     readonly property var rc: CG.slotRect(root.colLay, index, root.th)
                     readonly property real centerY: root.colLay.y + root.colLay.height / 2
                     readonly property real p: Math.min(prog, 1.1)
@@ -1960,19 +2048,19 @@ Item {
                     Rectangle {
                         visible: sl.rc.topInner
                         x: 0; width: sl.width; y: -root.th.slotHair; height: root.th.slotHair
-                        color: Qt.rgba(0, 0, 0, root.th.seamAlpha)
+                        color: Qt.rgba(0, 0, 0, root.gs(root.th.seamAlpha))
                     }
                     // a hovered slot is wider than its lower neighbour: seam under its widened strip as well
                     Rectangle {
                         visible: sl.rc.botInner && sl.hov > 0.01
                         x: sl.lw ? 0 : sl.rc.w; width: sl.widen; y: sl.height; height: root.th.slotHair
-                        color: Qt.rgba(0, 0, 0, root.th.seamAlpha)
+                        color: Qt.rgba(0, 0, 0, root.gs(root.th.seamAlpha))
                     }
                     // smoked glass body
                     Rectangle {
                         anchors.fill: parent
                         topLeftRadius: sl.rTop; topRightRadius: sl.rTop; bottomLeftRadius: sl.rBot; bottomRightRadius: sl.rBot
-                        color: Qt.rgba(root.th.glass.r + root.th.hoverLift * sl.hov - root.th.emptyShade * sl.emp, root.th.glass.g + root.th.hoverLift * 1.1 * sl.hov - root.th.emptyShade * sl.emp, root.th.glass.b + root.th.hoverLift * 1.3 * sl.hov - root.th.emptyShade * sl.emp, sl.fillA)
+                        color: Qt.rgba(root.th.glass.r + root.th.hoverLift * sl.hov - root.th.emptyShade * sl.emp, root.th.glass.g + root.th.hoverLift * 1.1 * sl.hov - root.th.emptyShade * sl.emp, root.th.glass.b + root.th.hoverLift * 1.3 * sl.hov - root.th.emptyShade * sl.emp, root.ga(sl.fillA))
                     }
                     // accent wash while a window is dragged over this slot
                     Rectangle {
@@ -2133,15 +2221,16 @@ Item {
                 id: caption
                 readonly property bool has: root.vert && root.ctx.kind !== "rest" && (root.ctx.p !== "" || root.ctx.s !== "")
                 property real capK: has ? 1 : 0
-                Behavior on capK { NumberAnimation { duration: root.fdur(root.th.wellTextMs); easing.type: Easing.OutCubic } }
+                Behavior on capK { NumberAnimation { duration: root.fdur(root.th.wellTextMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
                 readonly property real below: root.colLay.y + root.colLay.height + root.th.captionGap
                 readonly property real wantY: below + height <= root.usable.y1 - root.th.edgeMargin ? below : root.colLay.y - root.th.captionGap - height
                 width: root.th.captionW; height: root.th.captionH; radius: root.th.captionRadius
                 x: Math.max(root.usable.x0 + root.th.edgeMargin, Math.min(root.usable.x1 - root.th.edgeMargin - width, root.colLay.x + root.colLay.width / 2 - width / 2))
                 y: Math.max(root.usable.y0 + root.th.edgeMargin, Math.min(root.usable.y1 - root.th.edgeMargin - height, wantY))
-                color: Qt.rgba(root.th.glass.r, root.th.glass.g, root.th.glass.b, root.th.glassOccupied)
+                color: Qt.rgba(root.th.glass.r, root.th.glass.g, root.th.glass.b, root.ga(root.th.glassOccupied))
                 opacity: capK * root.vK * Math.max(0, Math.min(1, root.clock / Math.max(1, root.clockTotal)))
                 visible: opacity > 0.004
+                SoftShadow { radius: root.th.captionRadius }
                 CtxLabel {
                     x: caption.width / 2; y: caption.height / 2
                     maxW: caption.width - 14
@@ -2175,7 +2264,7 @@ Item {
                     property real riseTarget: 0
                     p: riseTarget
                     Behavior on p {
-                        NumberAnimation { duration: root.fdur(root.chipsOpen ? root.th.chipRiseMs : root.th.chipFallMs); easing.type: root.chipsOpen ? Easing.OutCubic : Easing.InCubic }
+                        NumberAnimation { duration: root.fdur(root.chipsOpen ? root.th.chipRiseMs : root.th.chipFallMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve }
                     }
                     Component.onCompleted: riseTarget = Qt.binding(() => root.chipsOpen ? 1 : 0)
                 }
@@ -2195,7 +2284,7 @@ Item {
                     spawnA: pl ? pl.mid : root.baseMid(petal)
                     spawnR: pl ? pl.roH - root.th.chipSpawnInset : root.chipR0
                     p: startP
-                    NumberAnimation on p { from: lr.startP; to: 0; duration: root.fdur(Math.max(30, root.th.chipFallMs * lr.startP)); easing.type: Easing.InCubic
+                    NumberAnimation on p { from: lr.startP; to: 0; duration: root.fdur(Math.max(30, root.th.chipFallMs * lr.startP)); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve
                         onFinished: Qt.callLater(() => root.dropRailLeaving(lr.uid)) }
                 }
             }
@@ -2212,7 +2301,7 @@ Item {
                     property real riseTarget: 0
                     p: riseTarget
                     Behavior on p {
-                        NumberAnimation { duration: root.fdur(root.chipsOpen ? root.th.chipRiseMs : root.th.chipFallMs); easing.type: root.chipsOpen ? Easing.OutCubic : Easing.InCubic }
+                        NumberAnimation { duration: root.fdur(root.chipsOpen ? root.th.chipRiseMs : root.th.chipFallMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve }
                     }
                     Component.onCompleted: riseTarget = Qt.binding(() => root.chipsOpen ? 1 : 0)
                 }
@@ -2230,7 +2319,7 @@ Item {
                     rows: JSON.parse(rows_json)
                     spawnX: vlr.spx; spawnY: vlr.spy
                     p: startP
-                    NumberAnimation on p { from: vlr.startP; to: 0; duration: root.fdur(Math.max(30, root.th.chipFallMs * vlr.startP)); easing.type: Easing.InCubic
+                    NumberAnimation on p { from: vlr.startP; to: 0; duration: root.fdur(Math.max(30, root.th.chipFallMs * vlr.startP)); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve
                         onFinished: Qt.callLater(() => root.dropVRailLeaving(vlr.uid)) }
                 }
             }
@@ -2269,14 +2358,14 @@ Item {
                     readonly property real spy: root.vSpawn ? root.vSpawn.y : 0
                     property real sx: hasSlot ? slot.x : spx
                     property real sy: hasSlot ? slot.y : spy
-                    Behavior on sx { enabled: chip.armed && root.vert; NumberAnimation { duration: root.dur(140); easing.type: Easing.OutCubic } }
-                    Behavior on sy { enabled: chip.armed && root.vert; NumberAnimation { duration: root.dur(140); easing.type: Easing.OutCubic } }
-                    Behavior on sr { enabled: chip.armed; NumberAnimation { duration: root.dur(140); easing.type: Easing.OutCubic } }
-                    Behavior on sa { enabled: chip.armed; NumberAnimation { duration: root.dur(140); easing.type: Easing.OutCubic } }
+                    Behavior on sx { enabled: chip.armed && root.vert; NumberAnimation { duration: root.dur(140); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                    Behavior on sy { enabled: chip.armed && root.vert; NumberAnimation { duration: root.dur(140); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                    Behavior on sr { enabled: chip.armed; NumberAnimation { duration: root.dur(140); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+                    Behavior on sa { enabled: chip.armed; NumberAnimation { duration: root.dur(140); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
                     property real riseTarget: 0
                     property real rise: riseTarget
                     Behavior on rise {
-                        NumberAnimation { duration: root.fdur(root.chipsOpen ? root.th.chipRiseMs : root.th.chipFallMs); easing.type: root.chipsOpen ? Easing.OutCubic : Easing.InCubic }
+                        NumberAnimation { duration: root.fdur(root.chipsOpen ? root.th.chipRiseMs : root.th.chipFallMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve }
                     }
                     readonly property real pr: Math.max(0, Math.min(1, rise))
                     readonly property real curA: spawnA + G.wrap(sa - spawnA) * pr
@@ -2292,15 +2381,15 @@ Item {
                     opacity: ghosted ? (root.flying ? 0 : 0.25) : pr
                     Behavior on opacity { enabled: chip.ghosted || root.dragging || root.flying; NumberAnimation { duration: root.dur(100) } }
                     property real hoverK: (isHover || (root.dragging && root.insIdx === index)) ? 1.14 : 1
-                    Behavior on hoverK { NumberAnimation { duration: root.dur(root.th.hoverMs); easing.type: Easing.OutCubic } }
+                    Behavior on hoverK { NumberAnimation { duration: root.hdur(root.th.hoverMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
                     scale: (root.th.chipSpawnScale + (1 - root.th.chipSpawnScale) * pr) * hoverK
                     z: isHover ? 3 : 1
 
                     Rectangle {
                         anchors.fill: parent; radius: width / 2
-                        color: Qt.rgba(root.th.glass.r + 0.02, root.th.glass.g + 0.02, root.th.glass.b + 0.03, root.th.chipAlpha)
+                        color: Qt.rgba(root.th.glass.r + 0.02, root.th.glass.g + 0.02, root.th.glass.b + 0.03, root.ga(root.th.chipAlpha))
                         border.width: 1; border.color: chip.isHover ? root.th.accent : Qt.rgba(1, 1, 1, 0.22)
-                        Behavior on border.color { ColorAnimation { duration: root.dur(root.th.hoverMs) } }
+                        Behavior on border.color { ColorAnimation { duration: root.hdur(root.th.hoverMs) } }
                     }
                     // side-by-side insertion: the target half glows
                     Item {
@@ -2312,13 +2401,13 @@ Item {
                             x: root.insSide === "l" ? 0 : width
                             radius: 6
                             color: Qt.rgba(root.th.accent.r, root.th.accent.g, root.th.accent.b, 0.8)
-                            Behavior on x { NumberAnimation { duration: root.dur(90); easing.type: Easing.OutCubic } }
+                            Behavior on x { NumberAnimation { duration: root.dur(90); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
                         }
                         Rectangle {
                             width: 4; height: parent.height + 14; radius: 2; y: -7
                             x: root.insSide === "l" ? -7 : parent.width + 3
                             color: root.th.accent
-                            Behavior on x { NumberAnimation { duration: root.dur(90); easing.type: Easing.OutCubic } }
+                            Behavior on x { NumberAnimation { duration: root.dur(90); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
                         }
                     }
                     property var entry: { DesktopEntries.applications.values; return DesktopEntries.heuristicLookup(chip.cls) }
@@ -2339,11 +2428,11 @@ Item {
                         x: Math.max(root.usable.x0 + 8 - chipLayer.x - chip.x, Math.min(root.usable.x1 - 8 - chipLayer.x - chip.x - width, wantX))
                         y: -height - 8
                         width: Math.min(labelText.implicitWidth + 18, 300); height: 24; radius: 12
-                        color: Qt.rgba(root.th.glass.r, root.th.glass.g, root.th.glass.b, 0.82)
+                        color: Qt.rgba(root.th.glass.r, root.th.glass.g, root.th.glass.b, root.ga(0.82))
                         border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.18)
                         opacity: chip.isHover ? 1 : 0
                         visible: opacity > 0.01
-                        Behavior on opacity { NumberAnimation { duration: root.dur(root.th.hoverMs) } }
+                        Behavior on opacity { NumberAnimation { duration: root.hdur(root.th.hoverMs) } }
                         Text {
                             id: labelText
                             anchors.fill: parent; anchors.leftMargin: 9; anchors.rightMargin: 9
@@ -2372,7 +2461,7 @@ Item {
                     required property bool vert
                     required property real startP
                     property real p: startP
-                    NumberAnimation on p { from: lc.startP; to: 0; duration: root.fdur(Math.max(30, root.th.chipFallMs * lc.startP)); easing.type: Easing.InCubic
+                    NumberAnimation on p { from: lc.startP; to: 0; duration: root.fdur(Math.max(30, root.th.chipFallMs * lc.startP)); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve
                         onFinished: Qt.callLater(() => root.dropLeaving(lc.uid)) }
                     readonly property var pl: root.lay[petal]
                     readonly property real spawnA: pl ? pl.mid : root.baseMid(petal)
@@ -2386,7 +2475,7 @@ Item {
                     scale: root.th.chipSpawnScale + (1 - root.th.chipSpawnScale) * p
                     Rectangle {
                         anchors.fill: parent; radius: width / 2
-                        color: Qt.rgba(root.th.glass.r + 0.02, root.th.glass.g + 0.02, root.th.glass.b + 0.03, root.th.chipAlpha)
+                        color: Qt.rgba(root.th.glass.r + 0.02, root.th.glass.g + 0.02, root.th.glass.b + 0.03, root.ga(root.th.chipAlpha))
                         border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.22)
                     }
                     property var entry: { DesktopEntries.applications.values; return DesktopEntries.heuristicLookup(lc.cls) }
@@ -2412,9 +2501,9 @@ Item {
             x: root.gx - width / 2; y: root.gy - height / 2
             scale: root.dragging ? 1.12 : (0.7 + 0.3 * root.fadeGhost)
             opacity: root.fadeGhost
-            color: Qt.rgba(root.th.glass.r + 0.03, root.th.glass.g + 0.03, root.th.glass.b + 0.04, 0.9)
+            color: Qt.rgba(root.th.glass.r + 0.03, root.th.glass.g + 0.03, root.th.glass.b + 0.04, root.ga(0.9))
             border.width: 1.5; border.color: root.th.accent
-            Behavior on scale { NumberAnimation { duration: root.dur(120); easing.type: Easing.OutCubic } }
+            Behavior on scale { NumberAnimation { duration: root.dur(120); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
             property var entry: { DesktopEntries.applications.values; return root.dragWin ? DesktopEntries.heuristicLookup(root.dragWin.cls) : null }
             Image {
                 anchors.centerIn: parent; width: 24; height: 24; sourceSize: Qt.size(48, 48)
@@ -2457,18 +2546,19 @@ Item {
                               w, h, root.th.cardGap, root.usable, root.th.cardMargin)
             x: place.x
             y: place.y
-            Behavior on x { enabled: root.settingsK > 0.02; NumberAnimation { duration: root.dur(220); easing.type: Easing.OutCubic } }
-            Behavior on y { enabled: root.settingsK > 0.02; NumberAnimation { duration: root.dur(220); easing.type: Easing.OutCubic } }
+            Behavior on x { enabled: root.settingsK > 0.02; NumberAnimation { duration: root.dur(220); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+            Behavior on y { enabled: root.settingsK > 0.02; NumberAnimation { duration: root.dur(220); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
             width: w; height: h; radius: root.th.cardRadius
             visible: root.settingsK > 0.004
             opacity: root.settingsK
-            color: Qt.rgba(root.th.glass.r + 0.02, root.th.glass.g + 0.02, root.th.glass.b + 0.03, root.th.cardAlpha)
+            color: Qt.rgba(root.th.glass.r + 0.02, root.th.glass.g + 0.02, root.th.glass.b + 0.03, root.ga(root.th.cardAlpha))
             border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.20)
             transform: Scale {
                 origin.x: card.org.x - card.x; origin.y: card.org.y - card.y
                 xScale: root.th.cardScale0 + (1 - root.th.cardScale0) * root.settingsK
                 yScale: xScale
             }
+            SoftShadow { radius: root.th.cardRadius }
             // swallow clicks on the card background
             MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton }
             TextMetrics { id: labelMetrics; text: "Trigger"; font.family: root.th.font; font.pixelSize: root.th.cardLabelPx; font.weight: Font.Medium }
@@ -2510,7 +2600,7 @@ Item {
                                 y: 2; height: parent.height - 4; width: setRow.segw; radius: 6
                                 x: 2 + Math.max(0, setRow.modelData.opts.findIndex(o => o.name === setRow.cur)) * setRow.segw
                                 color: Qt.rgba(1, 1, 1, root.th.pillAlpha)
-                                Behavior on x { NumberAnimation { duration: root.dur(root.th.segMs); easing.type: Easing.OutCubic } }
+                                Behavior on x { NumberAnimation { duration: root.dur(root.th.segMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
                             }
                             Repeater {
                                 model: setRow.modelData.opts
@@ -2568,12 +2658,12 @@ Item {
                     }
                 }
             }
-            Behavior on height { NumberAnimation { duration: root.dur(160); easing.type: Easing.OutCubic } }
+            Behavior on height { NumberAnimation { duration: root.dur(160); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
         }
     }
     // ------------------------------------------------------------------ toast
-    // Its own layer window (not Bloom's panel): it outlives Bloom closing, and its input region is only the pill, so
-    // clicks anywhere else go to the desktop. Undo is a clickable element (Bloom never takes keyboard focus).
+    // Its own layer window (not Bloom's panel): it outlives Bloom closing, and it takes no input at all (empty mask), so clicks
+    // anywhere go to the desktop.
     PanelWindow {
         id: toastWin
         visible: root.toastShown || toastPill.opacity > 0.01
@@ -2581,7 +2671,7 @@ Item {
         anchors { top: true; bottom: true; left: true; right: true }
         color: "transparent"
         exclusionMode: ExclusionMode.Ignore
-        mask: Region { item: toastPill }
+        mask: Region {}
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
         WlrLayershell.namespace: "bloom"
@@ -2594,39 +2684,19 @@ Item {
                 : (root.hy < root.usable.y1 - 260 ? root.hy + 230 : root.hy - 230 - height)
             x: Math.max(root.usable.x0 + 12, Math.min(root.usable.x1 - width - 12, (anchored ? root.vigX : (root.usable.x0 + root.usable.x1) / 2) - width / 2))
             y: Math.max(root.usable.y0 + 12, Math.min(root.usable.y1 - height - 12, wantY)) + (root.toastShown ? 0 : 8)
-            width: toastRow.implicitWidth + 28; height: 30; radius: 15
-            color: Qt.rgba(root.th.glass.r, root.th.glass.g, root.th.glass.b, 0.82)
+            width: toastLabel.implicitWidth + 28; height: 30; radius: 15
+            color: Qt.rgba(root.th.glass.r, root.th.glass.g, root.th.glass.b, root.ga(0.82))
             border.width: 1; border.color: Qt.rgba(root.th.accent.r, root.th.accent.g, root.th.accent.b, 0.8)
             opacity: root.toastShown ? 1 : 0
             visible: opacity > 0.01
             Behavior on opacity { NumberAnimation { duration: root.dur(140) } }
-            Behavior on y { NumberAnimation { duration: root.dur(160); easing.type: Easing.OutCubic } }
-            // hovering the pill pauses its timer; leaving gives it 2 s more
-            MouseArea {
-                anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton
-                onEntered: if (root.toastShown) toastTimer.stop()
-                onExited: if (root.toastShown) { toastTimer.interval = 2000; toastTimer.restart() }
-            }
-            Row {
-                id: toastRow
-                x: 14; height: parent.height; spacing: 4
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.toastText; textFormat: Text.PlainText
-                    color: root.th.text; font.family: root.th.font; font.pixelSize: root.th.labelPx + 1
-                }
-                Item {
-                    visible: root.toastUndo
-                    width: undoText.implicitWidth + 20; height: parent.height
-                    Rectangle { anchors.centerIn: parent; width: parent.width - 6; height: 22; radius: 11; color: Qt.rgba(1, 1, 1, undoMouse.pressed ? 0.22 : undoMouse.containsMouse ? 0.16 : 0.08) }
-                    Text {
-                        id: undoText
-                        anchors.centerIn: parent
-                        text: "Undo"; textFormat: Text.PlainText
-                        color: root.th.accent; font.family: root.th.font; font.pixelSize: root.th.labelPx + 1; font.weight: Font.Medium
-                    }
-                    MouseArea { id: undoMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.doUndo() }
-                }
+            Behavior on y { NumberAnimation { duration: root.dur(160); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+            SoftShadow { radius: toastPill.radius }
+            Text {
+                id: toastLabel
+                anchors.centerIn: parent
+                text: root.toastText; textFormat: Text.PlainText
+                color: root.th.text; font.family: root.th.font; font.pixelSize: root.th.labelPx + 1
             }
         }
     }
