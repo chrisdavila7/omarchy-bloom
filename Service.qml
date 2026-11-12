@@ -14,6 +14,7 @@ import "Pinned.js" as PN
 import "Support.js" as SP
 import "HyprLook.js" as HL
 import "Light.js" as LT
+import "XMon.js" as XM
 
 // Bloom: a mouse-first workspace switcher grown from the cursor as one smoked-glass object.
 // A hub, a continuous ring of wedge petals (workspaces) and, on hover, window chips on the petal's outer edge.
@@ -497,6 +498,20 @@ Item {
     property int insIdx: -1
     property string insSide: ""
     property real fadeGhost: 1
+    // cross-monitor drag (XMon.js, XMonStrip.qml): the shared edges of this monitor, snapshotted at drag start; the strip of
+    // the neighbour whose edge the pointer is near (xIdx = index into xSegs, -1 = none) with its geometry (global px), the
+    // workspaces it lists (xIds / xInfo: id, window count, current), the slot under the pointer (xHover), the slot that
+    // pulses after a drop, and the check that Hyprland really moved the window.
+    property var xSegs: []
+    property int xIdx: -1
+    property var xLayout: null
+    property var xInfo: []
+    property var xIds: []
+    property int xHover: -1
+    property int xPulse: -1
+    property var xVerify: null
+    readonly property real originX: targetScreen ? targetScreen.x : 0     // panel-local px -> global logical px
+    readonly property real originY: targetScreen ? targetScreen.y : 0
 
     // toast
     property string toastText: ""
@@ -669,11 +684,12 @@ Item {
         if (flying && dropSuccess) return { p: "Moving\u2026", s: "", kind: "drag" }
         if (dragging && dropInfo) {
             const d = dropInfo
+            if (d.strip >= 0) return { p: "Move to " + String(d.dest), s: "on " + d.monitor, kind: "drag" }   // a neighbour's strip (cross-monitor)
             if (d.success && d.placing) return { p: d.side === "l" ? "Place left" : "Place right", s: appName(chipList.get(d.idx).cls), kind: "drag" }
             if (d.well) return { p: "New workspace", s: "\u2192 " + d.dest, strong: true, kind: "drag" }
             // The primary line is always what release does right now (dropPlan); the placement hint is only ever the second line.
             const tip = contextualHint === "place" ? "or on a window" : ""
-            if (d.success) return tip ? { p: "Move to " + wsName(d.dest), s: tip, kind: "hint" } : { p: "Move to", s: wsName(d.dest), strong: true, kind: "drag" }
+            if (d.success) return tip ? { p: "Move to " + String(d.dest), s: tip, kind: "hint" } : { p: "Move to", s: String(d.dest), strong: true, kind: "drag" }
             return { p: "Cancel", s: tip, kind: tip ? "hint" : "drag" }
         }
         if (contextualHint === "switch") return { p: "Hover to peek", s: "Click to switch", kind: "hint" }
@@ -717,14 +733,16 @@ Item {
                         grouped: !!(o.grouped && o.grouped.length), x: o.at ? o.at[0] : 0, y: o.at ? o.at[1] : 0, w: o.size ? o.size[0] : 0, h: o.size ? o.size[1] : 0 })
         }
         list.sort((a, b) => a.ws - b.ws || a.x - b.x || a.y - b.y || (a.address < b.address ? -1 : 1))
-        // optimistic moves stay applied until Hyprland confirms or they expire
+        // optimistic moves stay applied until Hyprland confirms or they expire. A window sent to another monitor's strip
+        // leaves this ring at once (xmon) and is decided by confirmCrossMove(), not by this list.
         const now = Date.now(), ov = Object.assign({}, overrides)
-        for (const w of list) {
+        const here = list.filter(w => !(ov[w.address] && ov[w.address].xmon && now < ov[w.address].until))
+        for (const w of here) {
             const o = ov[w.address]
             if (!o) continue
             if (w.ws === o.ws) { if (o.action) learn(o.action); delete ov[w.address] }
             else if (now < o.until) w.ws = o.ws
-            else { delete ov[w.address]; toast("Move didn't apply") }
+            else { delete ov[w.address]; if (!o.xmon) toast("Move didn't apply") }    // a cross-monitor move is judged by confirmCrossMove
         }
         overrides = ov
         const nm = {}, used = [], busy = []
@@ -733,8 +751,8 @@ Item {
             if (w.id > 0) { used.push(w.id); if (w.lastIpcObject && w.lastIpcObject.windows > 0) busy.push(w.id) }
         }
         modes = nm; usedIds = used; busyIds = busy
-        const sig = list.map(w => w.address + ":" + w.ws + ":" + w.title + ":" + w.floating + w.fullscreen + w.grouped).join("|")
-        if (sig !== windowSig) { windowSig = sig; windows = list }
+        const sig = here.map(w => w.address + ":" + w.ws + ":" + w.title + ":" + w.floating + w.fullscreen + w.grouped).join("|")
+        if (sig !== windowSig) { windowSig = sig; windows = here }
         extendWorkspaces()
         if (!dragging && !flying) syncChips()
     }
@@ -891,6 +909,7 @@ Item {
         curX = pl.x; curY = pl.y
         px = curX; py = curY; driftX = 0; driftY = 0
         hovered = -1; hoverWell = false; pressedWell = false; pressedIdx = -1; pulse = -1; dragAddr = ""; dragging = false; flying = false; settingsOpen = false; dropInfo = null; dropSuccess = false
+        clearStrip(); xLayout = null
         beginHints()
         insIdx = -1; hoverChip = -1; toastShown = false; overrides = ({}); windowSig = ""
         frozen = []; windows = []
@@ -924,6 +943,7 @@ Item {
         active = false; inputReady = false; settingsOpen = false
         if (morphing || morphTimer.running) { morphTimer.stop(); morphAnim.stop(); morphing = false; lm = layoutMode; clock = clockTotal; vK = vert ? 1 : 0 }
         dragging = false; dragAddr = ""; flying = false; pressedIdx = -1; hoverWell = false; pressedWell = false; dropInfo = null
+        clearStrip(); xLayout = null
         revealTimer.stop(); hideTimer.stop(); swapTimer.stop()
         chipsOpen = false
         // the fold is a layersOut animation: if it differs in kind from the open (fade vs unfold) keep the same fraction of the other clock
@@ -1014,9 +1034,9 @@ Item {
         if (m > th.driftMax) { ox *= th.driftMax / m; oy *= th.driftMax / m }
         driftX = ox; driftY = oy
         if (pressed && dragAddr !== "" && !dragging && Math.hypot(x - downX, y - downY) > th.dragThreshold) beginDrag()
-        if (dragging) { gx = x; gy = y - th.ghostLift }
+        if (dragging) { gx = x; gy = y - th.ghostLift; updateStrip(x, y) }
         if (pressed && !dragging) return
-        const idx = itemHit(x, y)
+        const idx = xHover >= 0 ? -1 : itemHit(x, y)      // over a neighbour's strip the petals are not targets
         hoverWell = idx < 0 && wellHitAt(x, y)
         const region = idx < 0 && inRevealRegion(x, y)
         if (vert) rimY = y
@@ -1056,6 +1076,9 @@ Item {
     // What releasing the dragged chip at (x, y) does. The release handler AND the well text both read this, so
     // the verb shown is always the action taken: { t: target item, placing, idx/side (chip), dest, success }.
     function dropPlan(x, y) {
+        // a neighbour monitor's strip (cross-monitor): the window moves to that workspace, this ring stays as it is
+        const k = stripHitAt(x, y)
+        if (k >= 0) return { t: -1, well: false, placing: false, idx: -1, side: "", dest: xIds[k], success: true, strip: k, monitor: xSegs[xIdx].monitor }
         let t = itemHit(x, y)
         if (t === settingsIndex) t = -1         // Settings is not a drop target: a drop there cancels
         const ins = insertionAt(x, y)
@@ -1065,15 +1088,15 @@ Item {
         // the centre well (bloom): a drop there moves the window to the new workspace
         if (!placing && t < 0 && chipAt(x, y) < 0 && wellHitAt(x, y)) {
             const id = newWsId()
-            return { t: -1, well: id > 0, placing: false, idx: -1, side: "", dest: id, success: id > 0 }
+            return { t: -1, well: id > 0, placing: false, idx: -1, side: "", dest: id, success: id > 0, strip: -1, monitor: "" }
         }
         const dest = t >= 0 ? wsAt(t) : dragSrcWs
-        return { t: t, well: false, placing: placing, idx: ins.idx, side: ins.side, dest: dest, success: placing || (t >= 0 && dest !== dragSrcWs) }
+        return { t: t, well: false, placing: placing, idx: ins.idx, side: ins.side, dest: dest, success: placing || (t >= 0 && dest !== dragSrcWs), strip: -1, monitor: "" }
     }
     property var dropInfo: null                 // dropPlan() under the pointer while dragging (drives the well text)
     property bool dropSuccess: false            // the last release moved / placed a window
     function updateInsertion() {
-        const r = insertionAt(px, py)
+        const r = stripHitAt(px, py) >= 0 ? { idx: -1, side: "" } : insertionAt(px, py)
         insIdx = r.idx; insSide = r.side
         dropInfo = dragging ? dropPlan(px, py) : null
     }
@@ -1095,7 +1118,70 @@ Item {
         dragging = true; hoverChip = -1
         gx = px; gy = py - th.ghostLift
         fadeGhost = 1
+        xSegs = crossEdges(); xIdx = -1; xHover = -1
     }
+    // ---- cross-monitor drag: a strip of a neighbour's workspaces at the shared edge the pointer is near (XMonStrip.qml)
+    function monObj(name) { const m = Hyprland.monitors.values.find(x => x.name === name); return m && m.lastIpcObject ? m.lastIpcObject : null }
+    // the usable part of each edge this monitor shares with a neighbour (Hyprland IPC geometry; mirrors and disabled ones skipped)
+    function crossEdges() {
+        const src = monObj(monitorName)
+        if (!src) return []
+        const all = []
+        for (const m of Hyprland.monitors.values) if (m.lastIpcObject) all.push(m.lastIpcObject)
+        return XM.segments(src, all).map(s => XM.usableSegment(s, src)).filter(s => s.end > s.start)
+    }
+    // the neighbour's own workspaces, as Hyprland reports them (existing ones only: a drop never creates a workspace elsewhere)
+    function neighbourInfo(name) {
+        const m = monObj(name)
+        const cur = m && m.activeWorkspace ? m.activeWorkspace.id : -1
+        const list = []
+        for (const w of Hyprland.workspaces.values) if (w.id > 0 && w.monitor && w.monitor.name === name) {
+            list.push({ id: w.id, n: w.lastIpcObject ? w.lastIpcObject.windows : 0, cur: w.id === cur })
+        }
+        return list.sort((a, b) => a.id - b.id)
+    }
+    // open the strip of edge i; the pointer's local px are converted to global px in updateStrip / stripHitAt
+    function openStrip(i) {
+        const seg = xSegs[i], src = monObj(monitorName)
+        const info = seg && src ? neighbourInfo(seg.monitor) : []
+        if (info.length === 0) { xIdx = -1; return }
+        xInfo = info
+        xIds = info.map(w => w.id)
+        xLayout = XM.strip(seg, src, info.length, { caption: 0, slot: th.xSlotPx, width: th.xWidthPx })
+        xIdx = i
+    }
+    // called on every pointer move while dragging (and on release): nearest edge with hysteresis, then the slot under the pointer
+    function updateStrip(x, y) {
+        const i = XM.nearest(xSegs, x + originX, y + originY, xIdx, th.xEnterPx, th.xExitPx)
+        if (i < 0) xIdx = -1
+        else if (i !== xIdx) openStrip(i)
+        xHover = xIdx >= 0 ? stripHitAt(x, y) : -1
+    }
+    // the strip slot under panel-local (x, y), or -1; the hovered slot is hit with its growth (XMon.hit)
+    function stripHitAt(x, y) { return xIdx >= 0 && xLayout ? XM.hit(xLayout, x + originX, y + originY, xHover, th.hoverGrow) : -1 }
+    function stripCenter(k) { const s = xLayout.slots[k]; return Qt.point(s.x + s.w / 2 - originX, s.y + s.h / 2 - originY) }
+    // Move the dropped window to a workspace on the neighbour: no follow (silent), the ring keeps its petal open, the
+    // slot pulses; the window's move is confirmed from Hyprland's own report after reconcileMs (confirmCrossMove).
+    function dropToStrip(addr, ws, k) {
+        const ov = Object.assign({}, overrides); ov[addr] = { ws: ws, action: "move", until: Date.now() + th.reconcileMs, xmon: true }; overrides = ov
+        windows = windows.filter(w => w.address !== addr)
+        syncChips()
+        xPulse = k; xHover = -1
+        xCloseTimer.restart()
+        xVerify = { addr: addr, ws: ws }; xVerifyTimer.restart()
+        doMove(addr, ws, false)
+    }
+    function confirmCrossMove() {
+        const v = xVerify; xVerify = null
+        if (!v || !overrides[v.addr]) return      // rebuild() already settled it
+        const ov = Object.assign({}, overrides); delete ov[v.addr]; overrides = ov
+        const t = Hyprland.toplevels.values.find(x => x.lastIpcObject && x.lastIpcObject.address === v.addr)
+        const ws = t && t.lastIpcObject && t.lastIpcObject.workspace ? t.lastIpcObject.workspace.id : -1
+        if (ws === v.ws) learn("move")
+        else toast("Move didn't apply")
+        refreshTimer.restart()
+    }
+    function clearStrip() { xIdx = -1; xHover = -1; xPulse = -1; xSegs = [] }
     function chipIndexOf(addr) {
         for (let k = 0; k < chipList.count; k++) if (chipList.get(k).address === addr) return k
         return -1
@@ -1109,6 +1195,7 @@ Item {
         const wasWell = pressedWell; pressedWell = false
         if (dragging && dragWin) {
             px = x; py = y
+            updateStrip(x, y)
             const plan = dropPlan(x, y)
             const placing = plan.placing, side = plan.side
             const targetAddr = placing ? chipList.get(plan.idx).address : ""
@@ -1117,7 +1204,13 @@ Item {
             dropSuccess = success; dropInfo = null
             const addr = dragAddr
             let landX = x, landY = y, vanish = false
-            if (success) {
+            const crossed = success && plan.strip >= 0
+            if (crossed) {
+                // another monitor: the ghost lands in the strip slot and the window leaves this ring (no follow)
+                const c = stripCenter(plan.strip)
+                landX = c.x; landY = c.y; vanish = true
+                dropToStrip(addr, dest, plan.strip)
+            } else if (success) {
                 applyMove(addr, dest, placing ? targetAddr : "", side)
                 if (plan.well) {
                     const ov = Object.assign({}, overrides); ov[addr].action = "well"; overrides = ov
@@ -1141,6 +1234,7 @@ Item {
                 landX = c.x; landY = c.y
             }
             insIdx = -1; insSide = ""
+            if (!crossed) clearStrip()          // a strip drop keeps its slot pulsing (xCloseTimer clears it)
             flying = true; dragging = false
             flyX.to = landX; flyY.to = landY; flyFade.to = vanish ? 0 : 1
             flyAnim.stop(); flyAnim.start()
@@ -1208,6 +1302,8 @@ Item {
     Timer { id: swapTimer; interval: th.chipFallMs + 15; onTriggered: root.applyReveal(root.pendingReveal) }
     Timer { id: pulseTimer; interval: th.pulseHoldMs; onTriggered: root.pulse = -1 }
     Timer { id: closeTimer; interval: th.doneCloseMs; onTriggered: root.closeBloom() }
+    Timer { id: xCloseTimer; interval: th.pulseHoldMs; onTriggered: root.clearStrip() }          // the strip stays for its slot's pulse after a drop
+    Timer { id: xVerifyTimer; interval: th.reconcileMs; onTriggered: root.confirmCrossMove() }
     Timer { id: toastTimer; interval: th.toastMs; onTriggered: root.toastShown = false }
     Timer { id: verifyTimer; interval: th.reconcileMs
         onTriggered: { const m = Hyprland.monitors.values.find(x => x.name === root.monitorName); if (m && root.currentOf(m) === root.verifyWs) root.learn(root.verifyAction); else if (m) root.toast("Couldn't switch to workspace " + root.verifyWs) } }
@@ -1283,6 +1379,9 @@ Item {
             railLeaveModel: railLeaveList
             vRailLeaveModel: vRailLeaveList
         }
+
+        // a neighbour monitor's workspaces at a shared edge, while a chip is dragged near it (drawn on this monitor's overlay)
+        XMonStrip { svc: root }
 
         Ghost { svc: root }
 

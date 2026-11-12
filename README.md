@@ -17,6 +17,7 @@ Version 1.3.0 (see `CHANGELOG.md`).
 - Hover a workspace to reveal its windows.
 - Click a workspace to switch to it.
 - Drag a window icon onto another workspace to move it silently (focus stays where it is).
+- Drag a window to another monitor: while a chip is dragged near an edge that borders another monitor, a slim glass strip of that monitor's workspaces slides in at that edge, on this monitor. Hover a slot to read `Move to <n>` / `on <monitor>`; drop to move the window there silently (focus stays where it is). The strip appears only during the drag, retracts once the pointer is more than 80 px from the edge (or after a drop, when the slot pulses), and lists that monitor's existing workspaces.
 - Drop a window icon onto another window to place it side by side (dwindle workspaces; otherwise it is simply moved there).
 - The centre well is **New workspace** (Bloom layout): hover it for a `+`, click it to switch to a new empty workspace, or drop a dragged window on it to move that window there silently. The new workspace is the lowest number above 5 that is not shown and has no windows; it joins the ring once it has a window. The Vertical layout has no new-workspace action.
 - A living well: while you drag a window the centre reads the verb the release will perform (`Move to 3`, `New workspace` / `→ 9`, `Place left` / `Place right` with the target app, or `Cancel`); it is plain at rest. The vertical layout shows the drag verbs and hints in a small caption pill under the gear.
@@ -177,6 +178,7 @@ Until the reload, a gesture or mouse shortcut you picked in Settings keeps runni
 
 - No keyboard navigation.
 - Workspaces 1–N (see **Pinned**) are always shown, except slots Hyprland has already put on another monitor: with several monitors the ring/column lists only the monitor under the pointer (its own workspaces, their windows and drop targets).
+- Cross-monitor drag: the strip lists only the neighbour's existing workspaces (it never creates one), only the edges of the monitor Bloom is open on, and a release beyond the edge (on the neighbour's own area) cancels. Live-tested with temporary headless outputs and a virtual pointer on the right and bottom edges, in both layouts, with a dark and a light theme and with reduced motion (no errors; the fade is not judged by eye). The left and top edges are covered by the geometry tests only. The feel of the slide on real hardware is unverified.
 - Multi-monitor and display scales were tested on a temporary headless Hyprland 0.56.2 output (`hyprctl output create headless`) next to the laptop panel (eDP-1 at 1.5), not on real external hardware: second monitor right of, left of and above eDP-1 (positive, negative and offset layout origins), scales 1.0, 1.25, 1.6 and 2.0, an odd 1707x1067 mode, both layouts, the Settings card, window chips, drag and the bar icon on both monitors. Rotated/transformed monitors, mixed-DPI drags across monitors, fractional scales other than the ones listed and bars that reserve space on one monitor only were not exercised live (the geometry is unit-tested for those sizes and insets).
 
 ## Development

@@ -8,6 +8,7 @@ Well 1.0 Well.qml
 WorkspaceColumn 1.0 WorkspaceColumn.qml
 Chips 1.0 Chips.qml
 Ghost 1.0 Ghost.qml
+XMonStrip 1.0 XMonStrip.qml
 SettingsCard 1.0 SettingsCard.qml
 Toast 1.0 Toast.qml
 Theme 1.0 Theme.qml

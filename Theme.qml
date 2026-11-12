@@ -206,6 +206,15 @@ QtObject {
     readonly property int toastMs: 2400
     readonly property int doneCloseMs: 310
     readonly property int reconcileMs: 700
+    // ---- cross-monitor drag (XMon.js, XMonStrip.qml): a strip of a neighbouring monitor's workspaces at a shared edge
+    readonly property real xEnterPx: 24        // pointer this close to a shared edge opens that edge's strip
+    readonly property real xExitPx: 80         // an open strip stays until the pointer is this far from the edge
+    readonly property real xSlotPx: 30         // a slot's length along the edge
+    readonly property real xWidthPx: 30        // strip thickness, flush with this monitor's edge
+    readonly property int xInMs: 160           // slide in + fade (BezierSpline curve)
+    readonly property int xOutMs: 120          // retract
+    readonly property real xNumberPx: 13
+    readonly property real xTickInset: 5       // accent tick: this far in from the strip's centre-facing side
     // ---- vertical layout (workspace column, after Omarchy's native Workspaces widget)
     readonly property real slotSize: 40        // slot is a square this big
     readonly property real slotGap: 3          // spacing between slot cells (pitch = slotSize + slotGap)

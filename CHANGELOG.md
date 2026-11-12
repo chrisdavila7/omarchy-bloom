@@ -14,6 +14,7 @@ Summary:
 - Triggers in Settings: add one line to `bindings.lua` once, then pick a touchpad **Gesture** (Off / 3↑ / 4↑) and a **Mouse** shortcut (Off / Super+Mid / Super+Alt+Mid) in the card; applied live where it is safe, otherwise after a reload.
 - Safer moves: honest `Move to <n>` drag verb, pinned workspace count (`auto` | 3 | 5 | 10), unsupported-setup notice.
 - Multi-monitor: the ring lists only the workspaces of the monitor under the pointer; verified on a second output at several scales.
+- Cross-monitor drag: dragging a window chip toward an edge that borders another monitor slides in a slim glass strip of that monitor's workspaces at the edge; hover a slot to read `Move to <n>` / `on <monitor>`, and drop to move the window there silently. Both layouts, light themes, reduced motion (fade, no slide).
 - Follows your Hyprland look: open / close follow `layersIn` / `layersOut` (speed, bezier, enabled, with Hyprland's inheritance), the rest of the motion the `layers` leaf, plus `active_opacity`, shadow and blur; updated on config reload and picked up in the background at each open, so live `hyprctl eval` / HyprMod edits apply without a reload. Rounding, gaps and borders are not followed.
 - New marketplace preview with a trigger caption and a short demo loop (`assets/demo.webp`).
 
@@ -28,6 +29,7 @@ Details:
 - Add pure onboarding tests for migration, conflicts, opaque Lua evidence, generated setup and hint eligibility.
 
 - Drag verb honesty: over an eligible petal the well's primary line is always `Move to <n>`; the placement hint (`or on a window`) is only the secondary line.
+- Cross-monitor drag: new pure module `XMon.js` (shared edges with their usable part, hysteresis at 24 / 80 px, strip slots, hit testing with the hovered slot grown toward the screen centre) and `XMonStrip.qml` (drawn on the dragged-from monitor's own overlay, flush with its edge, centred on the shared segment). The move uses the existing `hl.dsp.window.move` with no follow; the slot pulses; Hyprland's report is checked after 700 ms (`Move didn't apply` toast on failure). A window sent away leaves the ring at once, so the ring never lists another monitor's workspace. No settings key or IPC is added; `status` is unchanged.
 - Unsupported-setup detection (Hyprland < 0.55 or no Lua config): one notification per Bloom version (`unsupportedNoticeFor` in settings) and a toast on toggle or bar click.
 - Pinned workspaces: new key `pinned` (`auto` | 3 | 5 | 10, default `auto` = follows the Omarchy bar Workspaces count, 5 today), Settings row, IPC `pinned`, reported in `status` (`pinnedCount`, `pinnedSource`, `barWorkspaces`, `support`).
 - `bin/bloom-toggle` explains a missing/disabled Bloom (stderr line, one notification per boot without a terminal). README documents removal, including that the bar icon is dropped with the plugin.
