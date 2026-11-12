@@ -1,8 +1,9 @@
 // node test_geometry.js  -- polar hit-testing vs drawn wedges, fixed spans + edge-flip
 const fs = require('fs'), path = require('path'), vm = require('vm')
 const src = fs.readFileSync(path.join(__dirname, '../Geometry.js'), 'utf8').replace(/^\.pragma.*$/m, '')
-const G = {}; vm.runInNewContext(src + ';this.G={pointerLocal,fullArc,ringScale,ringExtent,hubClamp,area,arcGap,layout,petalAt,drawnIndexAt,petalPath,seamPath,cardPlace,rectClearance,chipSlots,chipHit,wrap,wellRadius,wellAt,itemKind}', G)
-const g = G.G
+// Compile the QML JavaScript in this realm: crossing a vm context boundary for
+// every geometry call dominates these millions of assertions in Node.
+const g = vm.runInThisContext('(function () {\n' + src + '\n;return {pointerLocal,fullArc,ringScale,ringExtent,hubClamp,area,arcGap,layout,petalAt,drawnIndexAt,petalPath,seamPath,cardPlace,rectClearance,chipSlots,chipHit,wrap,wellRadius,wellAt,itemKind}\n})()')
 const T = { innerR: 40, outerR: 92, hoverGrow: 6, maxScale: 1.7, hitSlop: 4, wellGap: 2, minPetalAngle: 0.42, driftMax: 3,
             edgeMargin: 8, chipSize: 34, chipGap: 6, chipMaxSpanDeg: 150, chipRowStep: 44, chipEdgeGap: 7, railWidth: 40 }
 const W = 1280, H = 800
