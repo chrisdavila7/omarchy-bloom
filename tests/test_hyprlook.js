@@ -4,6 +4,14 @@ const H = load('HyprLook.js')
 const close = (a, b, e = 1e-6) => assert(Math.abs(a - b) <= e, a + ' != ' + b)
 const J = v => JSON.parse(JSON.stringify(v))
 
+// Full folds have a 100 ms floor; disabled animations retain the 80 ms fade.
+close(H.closeDuration(1.5 / 3.81, false), 100)
+close(H.closeDuration(2, false), 240)
+close(H.closeDuration(1.5 / 3.81, true), 80)
+close(H.foldDuration(1.5 / 3.81, false, 0.2), 100)
+close(H.foldDuration(2, false, 0.5), 120)
+close(H.foldDuration(1, true, 0.5), 40)
+
 const beziers = [
   { name: 'easeOutQuint', X0: 0.23, Y0: 1, X1: 0.32, Y1: 1 }, { name: 'linear', X0: 0, Y0: 0, X1: 1, Y1: 1 },
   { name: 'default', X0: 0, Y0: 0.75, X1: 0.15, Y1: 1 }, { name: 'spring', X0: 0.3, Y0: 1.6, X1: 0.5, Y1: 1 }

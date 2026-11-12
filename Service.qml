@@ -12,6 +12,7 @@ import "Triggers.js" as TR
 import "Pinned.js" as PN
 import "Support.js" as SP
 import "HyprLook.js" as HL
+import "Light.js" as LT
 
 // Bloom: a mouse-first workspace switcher grown from the cursor as one smoked-glass object.
 // A hub, a continuous ring of wedge petals (workspaces) and, on hover, window chips on the petal's outer edge.
@@ -73,7 +74,7 @@ Item {
             text: sl.p; fontSizeMode: Text.HorizontalFit; minimumPixelSize: root.th.wellMinPx; elide: Text.ElideRight; textFormat: Text.PlainText
             color: root.th.text; opacity: sl.hint ? root.th.hintPrimaryAlpha : 1
             font.family: root.th.font; font.pixelSize: root.th.wellPrimaryPx; font.weight: Font.Medium
-            style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, sl.hint ? root.th.hintShadowText : root.th.wellShadowText)
+            style: Text.Raised; styleColor: root.th.shadeT(sl.hint ? root.th.hintShadowText : root.th.wellShadowText)
         }
         Text {
             visible: sl.s !== ""
@@ -81,7 +82,7 @@ Item {
             text: sl.s; fontSizeMode: Text.HorizontalFit; minimumPixelSize: root.th.wellMinPx; elide: Text.ElideRight; textFormat: Text.PlainText
             color: root.th.text; opacity: sl.strong ? 1 : sl.hint ? root.th.hintSecondaryAlpha : root.th.wellSecondaryAlpha
             font.family: root.th.font; font.pixelSize: sl.strong ? root.th.wellStrongPx : sl.hint ? root.th.hintSecondaryPx : root.th.wellSecondaryPx; font.weight: sl.strong ? Font.Medium : Font.Normal
-            style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, sl.hint ? root.th.hintShadowText : root.th.wellShadowText)
+            style: Text.Raised; styleColor: root.th.shadeT(sl.hint ? root.th.hintShadowText : root.th.wellShadowText)
         }
     }
     component CtxLabel: Item {
@@ -150,7 +151,7 @@ Item {
                 preferredRendererType: Shape.CurveRenderer
                 opacity: pp * rowK
                 ShapePath {
-                    strokeWidth: ra.th ? (ra.th.railWidth + 2) * rs.sc : 0; strokeColor: Qt.rgba(1, 1, 1, 0.20)
+                    strokeWidth: ra.th ? (ra.th.railWidth + 2) * rs.sc : 0; strokeColor: root.th.line(0.20)
                     fillColor: "transparent"; capStyle: ShapePath.RoundCap
                     PathSvg { path: rs.last ? G.arcPath(rs.b, rs.b, rs.cr, rs.c0 - 0.02, rs.c1 + 0.02) : "" }
                 }
@@ -208,7 +209,7 @@ Item {
                 radius: hh / 2
                 opacity: pp * rowK
                 color: rr.th ? Qt.rgba(rr.th.glass.r, rr.th.glass.g, rr.th.glass.b, root.ga(0.66)) : "transparent"
-                border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.20)
+                border.width: 1; border.color: root.th.line(0.20)
             }
         }
     }
@@ -239,12 +240,14 @@ Item {
         // Quiet frosted glass: the user's compositor blur is weak, so the fill itself must mute the backdrop. A mid-gray a touch
         // lighter than the petal glass (#343434 @ 0.50-0.66), alpha 0.54 at the centre rising to 0.64 at the rim (denser toward
         // the rim, so the middle stays airy and the edge reads as glass, not a hole). Always above the blur ignore_alpha (0.2).
-        readonly property color wellFillColor: "#484848"
+        readonly property color wellFillDark: "#484848"
+        readonly property color wellFillLight: "#c6cad0"
+        readonly property color wellFillColor: mixc(wellFillDark, wellFillLight, lk)
         readonly property real wellFillAlpha: 0.54     // alpha at the centre
         readonly property real wellFillRimAlpha: 0.64  // alpha at the rim
         // glass seams: the hairline gaps (2 px) are filled with this near-black so they are blurred (alpha > ignore_alpha) and
         // read as deliberate glass seams over any wallpaper, instead of bright unblurred cracks
-        readonly property real seamAlpha: 0.32
+        readonly property real seamAlpha: 0.32 - 0.10 * lk   // light glass: a lighter near-black seam (still above the blur threshold)
         readonly property real seamBleed: 0.4      // px the seam wedge overlaps the petal's arcs, so even-odd edges never coincide (no dotted fringe)
         readonly property real wellShadowAlpha: 0.20 // inner shadow darkness at the very upper rim
         readonly property real wellShadowStart: 0.74 // radial position where the shadow begins (0..1): a thin crescent at the upper rim, fading quickly
@@ -272,14 +275,34 @@ Item {
         readonly property color themeAccentLegible: Qt.hsla(Math.max(0, themeAccent.hslHue), Math.min(themeAccent.hslSaturation, 0.65), Math.max(themeAccent.hslLightness, 0.62), 1)
         readonly property color neutralAccent: "#e4e8ed"
         // accent + glass crossfade when the Theme setting flips
-        property color accent: matchTheme ? themeAccentLegible : neutralAccent
+        property color accent: matchTheme ? themeAccentShown : neutralAccent
         Behavior on accent { ColorAnimation { duration: root.dur(root.theme.themeMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
-        readonly property color text: "#e4e8ed"
+        // ---- light Omarchy themes (Light.js): lk 0 = dark (every colour exactly as before), 1 = light frosted glass with dark
+        // ink; eased like the accent so a theme switch crossfades. Only the Omarchy theme setting follows the host; Neutral stays smoked glass.
+        readonly property color hostBg: Host.Color.background || "#101315"
+        readonly property bool hostLight: LT.isLight(root.hostMode, hostBg.r, hostBg.g, hostBg.b)
+        readonly property bool lightOn: matchTheme && hostLight
+        property real lk: lightOn ? 1 : 0
+        Behavior on lk { NumberAnimation { duration: root.dur(root.theme.themeMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+        function mixc(a, b, k) { if (!(k > 0)) return a; const m = LT.mix([a.r, a.g, a.b], [b.r, b.g, b.b], k); return Qt.rgba(m[0], m[1], m[2], 1) }
+        // lines / highlights that must read on the glass: white on dark glass, ink on light glass (fainter)
+        function line(a) { return Qt.rgba(1 - lk, 1 - lk, 1 - lk, a * (1 - 0.45 * lk)) }
+        function rim(a) { return Qt.rgba(1 - 0.9 * lk, 1 - 0.9 * lk, 1 - 0.9 * lk, a * (1 - 0.35 * lk)) }
+        function shadeT(a) { return Qt.rgba(lk, lk, lk, a * (1 - 0.4 * lk)) }   // text drop shadow: black on dark glass, white halo on light glass
+        readonly property real troughAlpha: 0.22 - 0.14 * lk
+        readonly property color textDark: "#e4e8ed"
+        readonly property color textLight: "#1c2026"
+        readonly property color text: mixc(textDark, textLight, lk)
+        // accent for light glass: same hue, darkened until it reaches 4.5:1 against the lightest-case glass (Light.js accentOnLight)
+        readonly property color themeAccentLight: { const m = LT.accentOnLight(themeAccent.hslHue, themeAccent.hslSaturation, themeAccent.hslLightness, 0.60, 4.5); return Qt.rgba(m[0], m[1], m[2], 1) }
+        readonly property color themeAccentShown: mixc(themeAccentLegible, themeAccentLight, lk)
         // smoked-glass base: dark enough to read as glass, light enough to stay legible in both themes
-        readonly property color glassBase: "#343434"
+        readonly property color glassDark: "#343434"
+        readonly property color glassLight: "#eceef1"
+        readonly property color glassBase: mixc(glassDark, glassLight, lk)
         readonly property real glassTintMix: 0.10
         property color glass: matchTheme
-            ? Qt.rgba(glassBase.r + (themeAccentLegible.r - glassBase.r) * glassTintMix, glassBase.g + (themeAccentLegible.g - glassBase.g) * glassTintMix, glassBase.b + (themeAccentLegible.b - glassBase.b) * glassTintMix, 1)
+            ? Qt.rgba(glassBase.r + (themeAccentShown.r - glassBase.r) * glassTintMix, glassBase.g + (themeAccentShown.g - glassBase.g) * glassTintMix, glassBase.b + (themeAccentShown.b - glassBase.b) * glassTintMix, 1)
             : glassBase
         Behavior on glass { ColorAnimation { duration: root.dur(root.theme.themeMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
         readonly property int themeMs: 180         // Theme setting colour crossfade, OutCubic
@@ -328,7 +351,7 @@ Item {
         readonly property int pipMax: 4                // more windows than this still show this many
         readonly property int settingsGlyphPx: 17     // bloom Settings petal glyph
         readonly property real gearFallbackScale: 1.7 // the plain U+2699 gear is ~60% of the cog's visual size
-        readonly property real hoverLift: 0.11     // lightening of the glass tint on hover
+        readonly property real hoverLift: 0.11 * (1 - 2.2 * lk)  // lightening of the glass tint on hover (a darkening on light glass)
         // hover = rim catch: white light on the outer edge, centred on the pointer angle
         readonly property real rimCatchWidth: 2.4   // px, thickness of the lit arc
         readonly property real rimCatchInset: 0.6   // px, gap between the lit arc and the outer edge
@@ -370,7 +393,7 @@ Item {
         readonly property bool reducedOut: Host.Style.reduceMotion === true || !root.look.animatedOut    // layersOut off: faded close
         readonly property real petalMs: root.phaseReduced ? reducedFadeMs : 120 * scaleIn
         readonly property real stagger: root.phaseReduced ? 0 : 12 * scaleIn
-        readonly property real closeMs: reducedOut ? reducedFadeMs : 120 * scaleOut
+        readonly property real closeMs: HL.closeDuration(scaleOut, reducedOut)
         readonly property int hoverMs: 100
         readonly property int pressMs: 70
         readonly property int aimMs: 160
@@ -432,9 +455,12 @@ Item {
         readonly property int cardOutMs: 120       // InCubic
         readonly property int cardLabelPx: 13
         readonly property int segPx: 12
-        readonly property real segW: 74            // half of a segmented control (every row is segW * 2 + 4 = 152 px wide; 4 segments = 37 px each)
+        readonly property real segW: 102           // half of a segmented control (every row is segW * 2 + 4 = 208 px wide; the Mouse row's longest label, Super+Alt+Mid, needs ~95 px at segPx, so nothing shrinks to fit)
+        readonly property real cardHeadH: 16       // section caption row (Look / Trigger)
+        readonly property real cardSectionGap: 8   // extra space above the second section caption
+        readonly property int cardHeadPx: 10
         readonly property int segMs: 180           // selection pill slide, OutCubic
-        readonly property real pillAlpha: 0.14     // white selection pill
+        readonly property real pillAlpha: 0.14 + 0.46 * lk   // white selection pill (brighter on light glass)
         // ---- layout morph (no overshoot)
         readonly property int morphMs: 240         // OutCubic
         readonly property real morphScale: 0.85    // shapes shrink to / grow from this scale while crossfading
@@ -452,6 +478,17 @@ Item {
     // which HyprMod uses for live edits, fires no event at all). An open always draws from the cached look first, never waiting for the read. HyprLook.js resolves it into
     // root.look: animation scale + curve, glass opacity / blur density (root.ga) and the shadow. Until the first answer (or if
     // hyprctl fails) the look is Bloom's own: scale 1, easeOutQuint, no opacity change, no shadow, strong blur.
+    // Omarchy's theme mode (`mode = "light"|"dark"` in the current theme's colors.toml); empty = decide from the background colour
+    property string hostMode: ""
+    FileView {
+        id: modeFile
+        path: Host.Color.currentThemePath ? Host.Color.currentThemePath + "/colors.toml" : ""
+        watchChanges: true; printErrors: false
+        onLoaded: root.hostMode = LT.parseMode(text())
+        onLoadFailed: root.hostMode = ""
+        onFileChanged: reload()
+    }
+    Connections { target: Host.Color; function onBackgroundChanged() { modeFile.reload() } }
     property var hyprRaw: null
     property string hyprSig: ""
     readonly property var look: HL.resolve(hyprRaw)
@@ -467,7 +504,7 @@ Item {
     Behavior on fillOpacity { NumberAnimation { duration: root.dur(200); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
     Behavior on fillBlur { NumberAnimation { duration: root.dur(200); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
     // glass fill alpha for a Bloom base alpha: blur density, then active_opacity, never under the blur threshold (HyprLook.fill)
-    function ga(base) { return HL.fill({ opacity: fillOpacity, blurStrength: fillBlur }, base) }
+    function ga(base) { return HL.fill({ opacity: fillOpacity, blurStrength: fillBlur }, base + (1 - base) * 0.3 * th.lk) }   // light glass is denser: it has no darkness to hide the wallpaper
     // same without the blur-density boost (the seams: near-black hairlines that must stay hairlines)
     function gs(base) { return HL.fill({ opacity: fillOpacity, blurStrength: fillBlur }, base, true) }
     Process {
@@ -799,7 +836,7 @@ Item {
         stdout: StdioCollector { id: applyOut }
         onExited: function(code) { root.applying = false; root.afterApply(code, applyOut.text) }
     }
-    readonly property color widgetAccent: th.accent
+    readonly property color widgetAccent: th.hostLight ? th.themeAccentLight : th.accent   // the bar icon sits on the host's bar: a light bar needs the dark accent whatever Bloom's own theme setting is
     function welcome() {
         writeSettings()
         welcomeProc.running = true
@@ -966,8 +1003,6 @@ Item {
     // reduced motion keeps a short fade (th.reducedChipMs) for things that appear / disappear (chips, bands, settings card) instead of popping
     function fdur(ms) { return th.reduced ? th.reducedChipMs : ms * th.animScale }
     function openFade(prog, k) { return phaseReduced ? Math.max(0, Math.min(1, clock / Math.max(1, clockTotal))) : Math.max(0, Math.min(1, prog * k)) }
-    // Shadows appear once the unfold is nearly done and leave first on close (they are drawn at the settled silhouette)
-    readonly property real shadowK: Math.max(0, Math.min(1, (clock / Math.max(1, clockTotal) - 0.6) / 0.4))
     // the column's groups (slots joined by hairlines; separators between groups): each is one glass silhouette
     readonly property var colGroups: {
         const L = colLay, out = []
@@ -1340,7 +1375,7 @@ Item {
         // the fold is a layersOut animation: if it differs in kind from the open (fade vs unfold) keep the same fraction of the other clock
         const frac = Math.max(0, Math.min(1, clock / Math.max(1, clockTotal)))
         if (phaseReduced !== th.reducedOut) { phaseReduced = th.reducedOut; clock = frac * clockTotal }
-        clockAnim.stop(); clockAnim.from = clock; clockAnim.to = 0; clockAnim.duration = th.closeMs * Math.max(0.3, clock / clockTotal); clockAnim.start()
+        clockAnim.stop(); clockAnim.from = clock; clockAnim.to = 0; clockAnim.duration = HL.foldDuration(th.scaleOut, th.reducedOut, clock / clockTotal); clockAnim.start()
     }
     NumberAnimation { id: clockAnim; target: root; property: "clock"; easing.type: Easing.Linear
         onFinished: { if (!root.active) { root.shown = false; chipList.clear(); leaveList.clear(); railLeaveList.clear(); vRailLeaveList.clear(); root.revealed = -1; root.applyLayout() } } }
@@ -1785,7 +1820,7 @@ Item {
                         // accent wash while a window is dragged over this petal
                         ShapePath {
                             strokeWidth: -1
-                            fillColor: Qt.rgba(root.th.accent.r, root.th.accent.g, root.th.accent.b, 0.34 * pet.drop + 0.20 * pet.pul)
+                            fillColor: Qt.rgba(root.th.accent.r, root.th.accent.g, root.th.accent.b, (0.34 * pet.drop + 0.20 * pet.pul) * (1 - 0.35 * root.th.lk))
                             PathSvg { path: pet.d }
                         }
                         // depth light: shade toward the well (inner edge), light toward the outer edge; smooth quadratic ramps
@@ -1842,7 +1877,7 @@ Item {
                         }
                         // light inner highlight on the outer edge
                         ShapePath {
-                            strokeWidth: 1; strokeColor: Qt.rgba(1, 1, 1, root.th.edgeLight.a * (1 - 0.5 * pet.emp)); fillColor: "transparent"; capStyle: ShapePath.RoundCap
+                            strokeWidth: 1; strokeColor: root.th.line(root.th.edgeLight.a * (1 - 0.5 * pet.emp)); fillColor: "transparent"; capStyle: ShapePath.RoundCap
                             PathSvg { path: pet.edge }
                         }
                         // drag target: accent outline
@@ -1865,15 +1900,15 @@ Item {
                             fillGradient: ConicalGradient {
                                 centerX: root.th.boundary; centerY: root.th.boundary
                                 angle: pet.rimStart
-                                GradientStop { position: Math.max(0, pet.rimP - pet.rimR);        color: Qt.rgba(1, 1, 1, 0) }
-                                GradientStop { position: Math.max(0, pet.rimP - pet.rimR * 0.75); color: Qt.rgba(1, 1, 1, root.th.rimCatchAlpha * pet.rim * 0.04) }
-                                GradientStop { position: Math.max(0, pet.rimP - pet.rimR * 0.5);  color: Qt.rgba(1, 1, 1, root.th.rimCatchAlpha * pet.rim * 0.25) }
-                                GradientStop { position: Math.max(0, pet.rimP - pet.rimR * 0.25); color: Qt.rgba(1, 1, 1, root.th.rimCatchAlpha * pet.rim * 0.65) }
-                                GradientStop { position: pet.rimP;                                color: Qt.rgba(1, 1, 1, root.th.rimCatchAlpha * pet.rim) }
-                                GradientStop { position: Math.min(1, pet.rimP + pet.rimR * 0.25); color: Qt.rgba(1, 1, 1, root.th.rimCatchAlpha * pet.rim * 0.65) }
-                                GradientStop { position: Math.min(1, pet.rimP + pet.rimR * 0.5);  color: Qt.rgba(1, 1, 1, root.th.rimCatchAlpha * pet.rim * 0.25) }
-                                GradientStop { position: Math.min(1, pet.rimP + pet.rimR * 0.75); color: Qt.rgba(1, 1, 1, root.th.rimCatchAlpha * pet.rim * 0.04) }
-                                GradientStop { position: Math.min(1, pet.rimP + pet.rimR);        color: Qt.rgba(1, 1, 1, 0) }
+                                GradientStop { position: Math.max(0, pet.rimP - pet.rimR);        color: root.th.rim(0) }
+                                GradientStop { position: Math.max(0, pet.rimP - pet.rimR * 0.75); color: root.th.rim(root.th.rimCatchAlpha * pet.rim * 0.04) }
+                                GradientStop { position: Math.max(0, pet.rimP - pet.rimR * 0.5);  color: root.th.rim(root.th.rimCatchAlpha * pet.rim * 0.25) }
+                                GradientStop { position: Math.max(0, pet.rimP - pet.rimR * 0.25); color: root.th.rim(root.th.rimCatchAlpha * pet.rim * 0.65) }
+                                GradientStop { position: pet.rimP;                                color: root.th.rim(root.th.rimCatchAlpha * pet.rim) }
+                                GradientStop { position: Math.min(1, pet.rimP + pet.rimR * 0.25); color: root.th.rim(root.th.rimCatchAlpha * pet.rim * 0.65) }
+                                GradientStop { position: Math.min(1, pet.rimP + pet.rimR * 0.5);  color: root.th.rim(root.th.rimCatchAlpha * pet.rim * 0.25) }
+                                GradientStop { position: Math.min(1, pet.rimP + pet.rimR * 0.75); color: root.th.rim(root.th.rimCatchAlpha * pet.rim * 0.04) }
+                                GradientStop { position: Math.min(1, pet.rimP + pet.rimR);        color: root.th.rim(0) }
                             }
                             PathSvg { path: pet.rimBand }
                         }
@@ -1900,7 +1935,7 @@ Item {
                         Text {
                             anchors.centerIn: parent; anchors.verticalCenterOffset: 1
                             text: pet.settings ? (root.glyphOk ? root.th.glyphGear : "\u2699\ufe0e") : String(pet.wid)
-                            color: Qt.rgba(0, 0, 0, 0.5); font.family: pet.settings ? root.th.iconFont : root.th.font; font.pixelSize: pet.settings ? root.gearPx(root.th.settingsGlyphPx) : root.th.numberPx; font.weight: Font.Medium
+                            color: root.th.shadeT(0.5); font.family: pet.settings ? root.th.iconFont : root.th.font; font.pixelSize: pet.settings ? root.gearPx(root.th.settingsGlyphPx) : root.th.numberPx; font.weight: Font.Medium
                             font.features: ({ "tnum": 1 }); textFormat: Text.PlainText
                         }
                         Text {
@@ -2032,7 +2067,7 @@ Item {
                         text: "New workspace"; textFormat: Text.PlainText
                         color: root.th.text; opacity: root.th.plusCapAlpha
                         font.family: root.th.font; font.pixelSize: root.th.plusCapPx; font.weight: Font.Medium
-                        style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, root.th.wellShadowText)
+                        style: Text.Raised; styleColor: root.th.shadeT(root.th.wellShadowText)
                     }
                 }
             }
@@ -2057,10 +2092,16 @@ Item {
             x: root.driftX; y: root.driftY
             Repeater {
                 model: root.look.shadow.enabled && (root.vK > 0.001 || root.vert) ? root.colGroups : []
+                // Each group's shadow is one cached layer (SoftShadow) at its settled silhouette, scaled vertically about the column's
+                // centre and faded with the same eased unfold progress as the ring's shadow, so it grows and fades with the column
+                // instead of popping in at the end (transform + opacity only, nothing re-rendered per frame).
                 delegate: Item {
+                    id: gsh
                     required property var modelData
+                    readonly property real k: root.phaseReduced ? 1 : Math.min(1.1, root.unfoldEase(Math.min(1, root.clock / Math.max(1, root.clockTotal))))
                     x: root.colLay.x; y: modelData.y; width: root.colLay.size; height: modelData.h
-                    opacity: root.shadowK * root.vK
+                    opacity: (root.phaseReduced ? Math.max(0, Math.min(1, root.clock / Math.max(1, root.clockTotal))) : Math.max(0, Math.min(1, k))) * root.vK
+                    transform: Scale { origin.x: gsh.width / 2; origin.y: root.colLay.y + root.colLay.height / 2 - gsh.modelData.y; xScale: 1; yScale: Math.max(0.001, Math.min(1, gsh.k)) }
                     SoftShadow { radius: root.th.colRadius }
                 }
             }
@@ -2134,7 +2175,7 @@ Item {
                     Rectangle {
                         anchors.fill: parent
                         topLeftRadius: sl.rTop; topRightRadius: sl.rTop; bottomLeftRadius: sl.rBot; bottomRightRadius: sl.rBot
-                        color: Qt.rgba(root.th.accent.r, root.th.accent.g, root.th.accent.b, 0.34 * sl.drop + 0.20 * sl.pul)
+                        color: Qt.rgba(root.th.accent.r, root.th.accent.g, root.th.accent.b, (0.34 * sl.drop + 0.20 * sl.pul) * (1 - 0.35 * root.th.lk))
                     }
                     // depth light: horizontal ramps across the slot; dark on the screen side, light on the centre-facing side
                     Rectangle {
@@ -2213,15 +2254,15 @@ Item {
                         x: sl.lw ? root.th.rimCatchInset : parent.width - root.th.rimCatchInset - width
                         y: lo; height: span
                         gradient: Gradient {
-                            GradientStop { position: Math.max(0, rimBar.pp - rimBar.rr);        color: Qt.rgba(1, 1, 1, 0) }
-                            GradientStop { position: Math.max(0, rimBar.pp - rimBar.rr * 0.75); color: Qt.rgba(1, 1, 1, rimBar.a * 0.04) }
-                            GradientStop { position: Math.max(0, rimBar.pp - rimBar.rr * 0.5);  color: Qt.rgba(1, 1, 1, rimBar.a * 0.25) }
-                            GradientStop { position: Math.max(0, rimBar.pp - rimBar.rr * 0.25); color: Qt.rgba(1, 1, 1, rimBar.a * 0.65) }
-                            GradientStop { position: rimBar.pp;                                 color: Qt.rgba(1, 1, 1, rimBar.a) }
-                            GradientStop { position: Math.min(1, rimBar.pp + rimBar.rr * 0.25); color: Qt.rgba(1, 1, 1, rimBar.a * 0.65) }
-                            GradientStop { position: Math.min(1, rimBar.pp + rimBar.rr * 0.5);  color: Qt.rgba(1, 1, 1, rimBar.a * 0.25) }
-                            GradientStop { position: Math.min(1, rimBar.pp + rimBar.rr * 0.75); color: Qt.rgba(1, 1, 1, rimBar.a * 0.04) }
-                            GradientStop { position: Math.min(1, rimBar.pp + rimBar.rr);        color: Qt.rgba(1, 1, 1, 0) }
+                            GradientStop { position: Math.max(0, rimBar.pp - rimBar.rr);        color: root.th.rim(0) }
+                            GradientStop { position: Math.max(0, rimBar.pp - rimBar.rr * 0.75); color: root.th.rim(rimBar.a * 0.04) }
+                            GradientStop { position: Math.max(0, rimBar.pp - rimBar.rr * 0.5);  color: root.th.rim(rimBar.a * 0.25) }
+                            GradientStop { position: Math.max(0, rimBar.pp - rimBar.rr * 0.25); color: root.th.rim(rimBar.a * 0.65) }
+                            GradientStop { position: rimBar.pp;                                 color: root.th.rim(rimBar.a) }
+                            GradientStop { position: Math.min(1, rimBar.pp + rimBar.rr * 0.25); color: root.th.rim(rimBar.a * 0.65) }
+                            GradientStop { position: Math.min(1, rimBar.pp + rimBar.rr * 0.5);  color: root.th.rim(rimBar.a * 0.25) }
+                            GradientStop { position: Math.min(1, rimBar.pp + rimBar.rr * 0.75); color: root.th.rim(rimBar.a * 0.04) }
+                            GradientStop { position: Math.min(1, rimBar.pp + rimBar.rr);        color: root.th.rim(0) }
                         }
                     }
                     // current workspace: accent tick on the centre-facing edge (bloom's tick constants, vertical)
@@ -2246,7 +2287,7 @@ Item {
                             visible: !colLabel.gear
                             anchors.horizontalCenter: parent.horizontalCenter
                             y: (parent.height - height) / 2 + 1 + (colLabel.badge ? root.th.colPairNumberDy : 0)
-                            text: root.wsLabel(sl.wid); textFormat: Text.PlainText; color: Qt.rgba(0, 0, 0, 0.5)
+                            text: root.wsLabel(sl.wid); textFormat: Text.PlainText; color: root.th.shadeT(0.5)
                             font.family: root.th.font; font.pixelSize: colLabel.badge ? root.th.colPairNumberPx : root.th.colNumberPx; font.weight: Font.Medium
                             font.features: ({ "tnum": 1 })
                         }
@@ -2270,7 +2311,7 @@ Item {
                         Text {
                             visible: colLabel.gear
                             anchors.centerIn: parent; anchors.verticalCenterOffset: 1
-                            text: root.glyphOk ? root.th.glyphGear : "\u2699\ufe0e"; textFormat: Text.PlainText; color: Qt.rgba(0, 0, 0, 0.5)
+                            text: root.glyphOk ? root.th.glyphGear : "\u2699\ufe0e"; textFormat: Text.PlainText; color: root.th.shadeT(0.5)
                             font.family: root.th.iconFont; font.pixelSize: root.gearPx(root.th.colGearPx); font.weight: Font.Medium
                         }
                         Text {
@@ -2456,7 +2497,7 @@ Item {
                     Rectangle {
                         anchors.fill: parent; radius: width / 2
                         color: Qt.rgba(root.th.glass.r + 0.02, root.th.glass.g + 0.02, root.th.glass.b + 0.03, root.ga(root.th.chipAlpha))
-                        border.width: 1; border.color: chip.isHover ? root.th.accent : Qt.rgba(1, 1, 1, 0.22)
+                        border.width: 1; border.color: chip.isHover ? root.th.accent : root.th.line(0.22)
                         Behavior on border.color { ColorAnimation { duration: root.hdur(root.th.hoverMs) } }
                     }
                     // side-by-side insertion: the target half glows
@@ -2497,7 +2538,7 @@ Item {
                         y: -height - 8
                         width: Math.min(labelText.implicitWidth + 18, 300); height: 24; radius: 12
                         color: Qt.rgba(root.th.glass.r, root.th.glass.g, root.th.glass.b, root.ga(0.82))
-                        border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.18)
+                        border.width: 1; border.color: root.th.line(0.18)
                         opacity: chip.isHover ? 1 : 0
                         visible: opacity > 0.01
                         Behavior on opacity { NumberAnimation { duration: root.hdur(root.th.hoverMs) } }
@@ -2544,7 +2585,7 @@ Item {
                     Rectangle {
                         anchors.fill: parent; radius: width / 2
                         color: Qt.rgba(root.th.glass.r + 0.02, root.th.glass.g + 0.02, root.th.glass.b + 0.03, root.ga(root.th.chipAlpha))
-                        border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.22)
+                        border.width: 1; border.color: root.th.line(0.22)
                     }
                     property var entry: { DesktopEntries.applications.values; return DesktopEntries.heuristicLookup(lc.cls) }
                     Image {
@@ -2620,7 +2661,7 @@ Item {
             visible: root.settingsK > 0.004
             opacity: root.settingsK
             color: Qt.rgba(root.th.glass.r + 0.02, root.th.glass.g + 0.02, root.th.glass.b + 0.03, root.ga(root.th.cardAlpha))
-            border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.20)
+            border.width: 1; border.color: root.th.line(0.20)
             transform: Scale {
                 origin.x: card.org.x - card.x; origin.y: card.org.y - card.y
                 xScale: root.th.cardScale0 + (1 - root.th.cardScale0) * root.settingsK
@@ -2634,7 +2675,8 @@ Item {
                 id: cardRows
                 x: root.th.cardPad; y: root.th.cardPad
                 spacing: root.th.cardRowGap
-                // One row per setting. kind: seg = segmented control (same delegate for all), setup = full-width "add the include line"
+                // One card, two captioned sections: Look (Layout, Theme, Pinned) and Trigger (Gesture, Mouse, setup / duplicate warning).
+                // The Hints option is IPC only (`hints on|off`). One row per setting. kind: head = section caption, seg = segmented control (same delegate for all), setup = full-width "add the include line"
                 // text + Copy button (shown until bloom-triggers.lua is included), caption = one full-width hint line.
                 // Gesture needs a touchpad. Gesture/Mouse rows show the current state even before the include (dimmed, locked).
                 Repeater {
@@ -2643,8 +2685,9 @@ Item {
                             { key: "layout", kind: "seg", label: "Layout", opts: [{ name: "bloom", label: "Bloom" }, { name: "vertical", label: "Vertical" }] },
                             { key: "theme", kind: "seg", label: "Theme", opts: [{ name: "neutral", label: "Neutral" }, { name: "omarchy", label: "Omarchy" }] },
                             { key: "pinned", kind: "seg", label: "Pinned", opts: [{ name: "auto", label: "Auto" }, { name: "3", label: "3" }, { name: "5", label: "5" }, { name: "10", label: "10" }] },
-                            { key: "hints", kind: "seg", label: "Hints", opts: [{ name: "on", label: "On" }, { name: "off", label: "Off" }] }
+                            { key: "trigger", kind: "head", label: "Trigger" }
                         ]
+                        rows.unshift({ key: "look", kind: "head", label: "Look" })
                         if (root.detectedTouchpad === true) rows.push({ key: "gesture", kind: "seg", label: "Gesture", opts: TR.gestures })
                         rows.push({ key: "mouse", kind: "seg", label: "Mouse", opts: TR.mice })
                         if (root.triggerState === "fresh") rows.push({ key: "setup", kind: "setup", label: "", text: "Add one line to bindings.lua" })
@@ -2655,7 +2698,7 @@ Item {
                         id: setRow
                         required property var modelData
                         readonly property string cur: modelData.key === "layout" ? root.layoutMode : modelData.key === "theme" ? root.themeMode : modelData.key === "pinned" ? String(root.pinnedSetting)
-                            : modelData.key === "gesture" ? root.gestureShown : modelData.key === "mouse" ? root.mouseShown : (root.hintsOn ? "on" : "off")
+                            : modelData.key === "gesture" ? root.gestureShown : modelData.key === "mouse" ? root.mouseShown : ""
                         readonly property bool seg: modelData.kind === "seg"
                         readonly property real totalW: root.th.segW * 2    // segments share 148 px inside the 152 px control (2 px inset each side)
                         readonly property real weightSum: seg ? modelData.opts.reduce((a, o) => a + (o.w || 1), 0) : 1
@@ -2663,10 +2706,19 @@ Item {
                         function segWd(i) { return (modelData.opts[i].w || 1) / weightSum * totalW }
                         readonly property int curIdx: seg ? Math.max(0, modelData.opts.findIndex(o => o.name === cur)) : 0
                         readonly property bool full: modelData.kind === "caption" || modelData.kind === "setup"
-                        height: root.th.cardRow
+                        readonly property bool head: modelData.kind === "head"
+                        height: head ? root.th.cardHeadH + (modelData.key === "trigger" ? root.th.cardSectionGap : 0) : root.th.cardRow
                         spacing: 14
                         Text {
-                            visible: !setRow.full
+                            visible: setRow.head
+                            x: 2; y: setRow.height - height
+                            text: setRow.modelData.label; textFormat: Text.PlainText
+                            color: root.th.text; opacity: 0.5 + 0.14 * root.th.lk
+                            font.family: root.th.font; font.pixelSize: root.th.cardHeadPx; font.weight: Font.DemiBold
+                            font.capitalization: Font.AllUppercase; font.letterSpacing: 0.9
+                        }
+                        Text {
+                            visible: !setRow.full && !setRow.head
                             anchors.verticalCenter: parent.verticalCenter
                             width: labelMetrics.width
                             text: setRow.modelData.label; textFormat: Text.PlainText
@@ -2674,9 +2726,10 @@ Item {
                             font.family: root.th.font; font.pixelSize: root.th.cardLabelPx; font.weight: Font.Medium
                         }
                         Item {
+                            visible: !setRow.head
                             anchors.verticalCenter: parent.verticalCenter
                             width: setRow.full ? root.th.segW * 2 + 4 + labelMetrics.width + 14 : root.th.segW * 2 + 4; height: setRow.full ? root.th.cardRow : 24
-                            Rectangle { visible: setRow.seg; anchors.fill: parent; radius: 8; color: Qt.rgba(0, 0, 0, 0.22) }
+                            Rectangle { visible: setRow.seg; anchors.fill: parent; radius: 8; color: Qt.rgba(0, 0, 0, root.th.troughAlpha) }
                             Rectangle {
                                 visible: setRow.seg
                                 y: 2; height: parent.height - 4; width: setRow.seg ? setRow.segWd(setRow.curIdx) : 0; radius: 6
@@ -2700,9 +2753,8 @@ Item {
                                     Text {
                                         anchors.centerIn: parent
                                         width: parent.width - 2; horizontalAlignment: Text.AlignHCenter
-                                        fontSizeMode: Text.HorizontalFit; minimumPixelSize: 8
                                         text: segItem.taken && segMouse.containsMouse ? "In use" : segItem.modelData.label; textFormat: Text.PlainText
-                                        color: root.th.text; opacity: (segItem.taken ? 0.28 : parent.on ? 1 : (segMouse.containsMouse ? 0.85 : 0.6)) * (segItem.locked ? 0.55 : 1)
+                                        color: root.th.text; opacity: (segItem.taken ? 0.28 : parent.on ? 1 : (segMouse.containsMouse ? 0.85 + 0.1 * root.th.lk : 0.6 + 0.16 * root.th.lk)) * (segItem.locked ? 0.55 : 1)
                                         font.family: root.th.font; font.pixelSize: root.th.segPx; font.weight: Font.Medium
                                         Behavior on opacity { NumberAnimation { duration: root.dur(120) } }
                                     }
@@ -2716,7 +2768,6 @@ Item {
                                             if (k === "layout") root.setLayout(n); else if (k === "theme") root.setTheme(n); else if (k === "pinned") root.setPinned(n)
                                             else if (k === "gesture") { const e = root.setGesture(n); if (e) root.toast(e.charAt(0).toUpperCase() + e.slice(1)) }
                                             else if (k === "mouse") { const e = root.setMouse(n); if (e) root.toast(e.charAt(0).toUpperCase() + e.slice(1)) }
-                                            else root.setHints(n === "on")
                                         }
                                     }
                                 }
@@ -2738,7 +2789,7 @@ Item {
                                 id: setBtn
                                 visible: setRow.modelData.kind === "setup"
                                 anchors.right: parent.right; width: 48; height: 24; y: 2
-                                Rectangle { anchors.fill: parent; radius: 8; color: Qt.rgba(0, 0, 0, 0.22) }
+                                Rectangle { anchors.fill: parent; radius: 8; color: Qt.rgba(0, 0, 0, root.th.troughAlpha) }
                                 Rectangle {
                                     x: 2; y: 2; width: parent.width - 4; height: parent.height - 4; radius: 6
                                     color: Qt.rgba(1, 1, 1, setMouse.pressed ? root.th.pillAlpha * 1.6 : setMouse.containsMouse ? root.th.pillAlpha * 1.25 : root.th.pillAlpha)

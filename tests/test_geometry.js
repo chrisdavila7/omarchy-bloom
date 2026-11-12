@@ -167,7 +167,7 @@ for (const p of lay) { const d = g.petalPath(100, 100, p.ri, p.ro, p.a0, p.a1, 2
 
 // ---- settings card placement (ring never rotates) -------------------------------------------------------
 {
-  const cw = [232, 248], ch = 236, GAP = 10, M = 12
+  const cw = [286, 300], ch = 252, GAP = 10, M = 12
   const spots2 = Object.assign({}, spots, { edgeTop: [640, 30], edgeLeft: [30, 400], edgeRight: [1250, 400], edgeBottom: [640, 770], nearTL: [60, 60], nearBR: [1220, 740], nearTR: [1210, 90], nearBL: [80, 720] })
   const pos = Object.entries(spots2).map(([k, v]) => [k, v[0], v[1]])
   for (let x = 4; x <= 1276; x += 64) for (let y = 4; y <= 796; y += 64) pos.push([`grid${x},${y}`, x, y])
@@ -202,12 +202,12 @@ for (const p of lay) { const d = g.petalPath(100, 100, p.ri, p.ro, p.a0, p.a1, 2
   ok(mids.size === 8, 'gear petal angle identical in every position (one per ring size)')
   { // open centre: the card sits on the gear's own axis, cardGap beyond the grown petal, centred on it
     const [hx, hy] = [640, 400], K = g.ringScale(6, T), R = T.outerR * K + T.hoverGrow, mid = -Math.PI / 2 + 5.5 * Math.PI * 2 / 6
-    const p = g.cardPlace(hx, hy, R, mid, 232, ch, GAP, A0, M)
-    ok(Math.abs(p.ang - mid) < 1e-9 && Math.abs(g.rectClearance(hx, hy, p.x, p.y, 232, ch) - (R + GAP)) < 1e-6, 'centre: gear axis, cardGap')
-    ok(Math.abs((p.x + 232 / 2 - hx) * Math.sin(mid) - (p.y + ch / 2 - hy) * Math.cos(mid)) < 1e-6, 'centre: card centred on the gear axis') }
+    const p = g.cardPlace(hx, hy, R, mid, 286, ch, GAP, A0, M)
+    ok(Math.abs(p.ang - mid) < 1e-9 && Math.abs(g.rectClearance(hx, hy, p.x, p.y, 286, ch) - (R + GAP)) < 1e-6, 'centre: gear axis, cardGap')
+    ok(Math.abs((p.x + 286 / 2 - hx) * Math.sin(mid) - (p.y + ch / 2 - hy) * Math.cos(mid)) < 1e-6, 'centre: card centred on the gear axis') }
   { // tie: a gear straight up at the top edge has equal angles either side; the card goes to the side nearer the screen centre
     const hx = 300, hy = 110, R = 98 + 6
-    const pl = g.cardPlace(hx, hy, R, -Math.PI / 2, 232, ch, GAP, A0, M), pr = g.cardPlace(1280 - hx, hy, R, -Math.PI / 2, 232, ch, GAP, A0, M)
+    const pl = g.cardPlace(hx, hy, R, -Math.PI / 2, 286, ch, GAP, A0, M), pr = g.cardPlace(1280 - hx, hy, R, -Math.PI / 2, 286, ch, GAP, A0, M)
     ok(pl.x + 103 > hx && pr.x + 103 < 1280 - hx, 'tie goes toward the screen centre (mirror symmetric)') }
   console.log(`card placement: ${n} cases (${n - fb} placed, ${fb} fallback), ${onAxis} on the gear's axis, ${off} moved around the ring (max ${(worstAng * 180 / Math.PI).toFixed(0)} deg), gap to ring ${minGap.toFixed(3)}..${maxGap.toFixed(3)} (want ${GAP})`)
 }
@@ -215,7 +215,7 @@ for (const p of lay) { const d = g.petalPath(100, 100, p.ri, p.ro, p.a0, p.a1, 2
 // ---- reserved areas (Omarchy's bar): everything stays inside the USABLE area (screen minus reserved insets), margin inside it
 {
   const insets = { 'left bar 48': [48, 0, 0, 0], 'left 36': [36, 0, 0, 0], 'top bar 30': [0, 30, 0, 0], 'left+top': [48, 30, 0, 0], 'right+bottom': [0, 0, 40, 28], 'all four': [36, 24, 36, 24] }
-  const M = T.edgeMargin, cw = [232, 248], ch = 236, GAP = 10, CM = 12
+  const M = T.edgeMargin, cw = [286, 300], ch = 252, GAP = 10, CM = 12
   let n = 0, bad = 0
   const chk = (c, msg) => { n++; ok(c, msg) }
   for (const [iname, res] of Object.entries(insets)) {
@@ -315,8 +315,8 @@ for (const n of [4, 5, 6, 7, 9, 11, 12, 14]) {
             const a = p.a0 + (p.a1 - p.a0) * k / 6, qx = hb.x + p.roH * Math.cos(a), qy = hb.y + p.roH * Math.sin(a)
             chk(qx >= A.x0 + M - 1e-6 && qx <= A.x1 - M + 1e-6 && qy >= A.y0 + M - 1e-6 && qy <= A.y1 - M + 1e-6, `${mname} n=${cnt} petal edge inside`)
           }
-          if (cnt === 6 && ox === 1280) { const R = ext - (T.driftMax || 0), cp = g.cardPlace(hb.x, hb.y, R, lay[cnt - 1].mid, 232, 236, 10, A, 12)
-          chk(cp.fits && cp.x >= A.x0 + 12 - 1e-9 && cp.y >= A.y0 + 12 - 1e-9 && cp.x + 232 <= A.x1 - 12 + 1e-9 && cp.y + 236 <= A.y1 - 12 + 1e-9, `${mname} n=${cnt} card inside @${fx},${fy}`) }
+          if (cnt === 6 && ox === 1280) { const R = ext - (T.driftMax || 0), cp = g.cardPlace(hb.x, hb.y, R, lay[cnt - 1].mid, 286, 252, 10, A, 12)
+          chk(cp.fits && cp.x >= A.x0 + 12 - 1e-9 && cp.y >= A.y0 + 12 - 1e-9 && cp.x + 286 <= A.x1 - 12 + 1e-9 && cp.y + 252 <= A.y1 - 12 + 1e-9, `${mname} n=${cnt} card inside @${fx},${fy}`) }
         }
       }
     }

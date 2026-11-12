@@ -15,6 +15,12 @@ var FILL_FLOOR = 0.22     // a fill never drops under this: the bloom layer rule
 var SHADOW_CAP = 0.19     // densest shadow alpha: kept under ignore_alpha so the shadow is never blurred into a halo
 var FALLBACK_CURVE = [0.23, 1, 0.32, 1]   // easeOutQuint
 
+// Animated folds never take less than 100 ms, even when interrupted while opening.
+function closeDuration(scale, reduced) { return reduced ? 80 : Math.max(100, 120 * scale) }
+function foldDuration(scale, reduced, fraction) {
+    var duration = closeDuration(scale, reduced) * Math.max(0.3, fraction)
+    return reduced ? duration : Math.max(100, duration)
+}
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }
 function num(v, d) { return typeof v === "number" && isFinite(v) ? v : d }
 

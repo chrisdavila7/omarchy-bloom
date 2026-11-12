@@ -29,9 +29,9 @@ var gestures = [
     { name: '4up', label: '4\u2191', w: 1, fingers: 4, direction: 'up' }
 ]
 var mice = [
-    { name: 'off', label: 'Off', w: 28, mods: '', mask: 0, key: '' },
-    { name: 'super-middle', label: 'Super+Mid', w: 54, mods: 'SUPER', mask: 64, key: 'mouse:274' },
-    { name: 'super-alt-middle', label: 'Super+Alt+Mid', w: 66, mods: 'SUPER + ALT', mask: 72, key: 'mouse:274' }
+    { name: 'off', label: 'Off', w: 34, mods: '', mask: 0, key: '' },
+    { name: 'super-middle', label: 'Super+Mid', w: 76, mods: 'SUPER', mask: 64, key: 'mouse:274' },
+    { name: 'super-alt-middle', label: 'Super+Alt+Mid', w: 94, mods: 'SUPER + ALT', mask: 72, key: 'mouse:274' }
 ]
 function find(list, name) { for (var i = 0; i < list.length; i++) if (list[i].name === name) return list[i]; return null }
 function validGesture(v) { var g = find(gestures, v); return g ? g.name : null }

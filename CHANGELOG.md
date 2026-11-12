@@ -4,6 +4,11 @@
 
 Summary:
 
+- Animated close durations have a 100 ms floor; disabled `layersOut` still uses the 80 ms reduced-motion fade.
+- Settings card: one card with two captioned sections, **Look** (Layout, Theme, Pinned) and **Trigger** (Gesture with a touchpad, Mouse, setup row / duplicate warning). The Hints row is gone (the `hints` IPC and `status` stay). Rows are wider (208 px control, was 152) so every Mouse label (`Off`, `Super+Mid`, `Super+Alt+Mid`) renders at normal size instead of shrinking to fit; the card is 286 px wide and 188-252 px tall depending on the touchpad and setup rows.
+- Vertical layout: the column's shadows now grow and fade with the unfold (one cached layer per group, scaled about the column's centre) instead of appearing after it.
+- Light Omarchy themes get light frosted glass with dark text, icons, pips and seams, a darkened accent (4.5:1 against the reference glass), a darker hover, and the bar icon and toast follow; dark themes and Neutral are unchanged (see README).
+
 - Bar icon: a five-dot Bloom widget (left-click opens, right-click opens Settings), sized to match first-party icons.
 - First run: Try it now / Copy setup notification (one include line), contextual hints that retire as you learn each action.
 - Triggers in Settings: add one line to `bindings.lua` once, then pick a touchpad **Gesture** (Off / 3↑ / 4↑) and a **Mouse** shortcut (Off / Super+Mid / Super+Alt+Mid) in the card; applied live where it is safe, otherwise after a reload.

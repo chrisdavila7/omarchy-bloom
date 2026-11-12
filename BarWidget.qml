@@ -18,7 +18,9 @@ BarWidget {
   readonly property var service: bar && bar.shell && bar.shell.serviceFor ? bar.shell.serviceFor(moduleName) : null
   property string storedTheme: "omarchy"
   readonly property color baseAccent: Host.Color.accent || "#7daea3"
-  readonly property color accent: service ? service.widgetAccent : (storedTheme === "neutral" ? "#e4e8ed" : Qt.hsla(Math.max(0, baseAccent.hslHue), Math.min(baseAccent.hslSaturation, 0.65), Math.max(baseAccent.hslLightness, 0.62), 1))
+  // Bloom's own service supplies the accent (darkened on a light bar). Without it: a light bar (background lightness > 0.6) gets a dark accent too.
+  readonly property bool lightBar: (Host.Color.background || "#101315").hslLightness > 0.6
+  readonly property color accent: service ? service.widgetAccent : lightBar ? Qt.hsla(Math.max(0, baseAccent.hslHue), Math.min(baseAccent.hslSaturation, 0.65), Math.min(baseAccent.hslLightness, 0.30), 1) : (storedTheme === "neutral" ? "#e4e8ed" : Qt.hsla(Math.max(0, baseAccent.hslHue), Math.min(baseAccent.hslSaturation, 0.65), Math.max(baseAccent.hslLightness, 0.62), 1))
 
   FileView {
     path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/bloom/settings.json"
