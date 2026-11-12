@@ -1,0 +1,13 @@
+SoftShadow 1.0 SoftShadow.qml
+CtxSlot 1.0 CtxSlot.qml
+CtxLabel 1.0 CtxLabel.qml
+RailArc 1.0 RailArc.qml
+RailRect 1.0 RailRect.qml
+Ring 1.0 Ring.qml
+Well 1.0 Well.qml
+WorkspaceColumn 1.0 WorkspaceColumn.qml
+Chips 1.0 Chips.qml
+Ghost 1.0 Ghost.qml
+SettingsCard 1.0 SettingsCard.qml
+Toast 1.0 Toast.qml
+Theme 1.0 Theme.qml

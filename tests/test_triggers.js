@@ -27,7 +27,8 @@ assert(t.INCLUDE_TEXT.startsWith('--') && t.INCLUDE_TEXT.endsWith(t.INCLUDE_LINE
 {
     const all = [t.APPLY, t.fileText('3up', 'super-middle'), JSON.stringify(t.plan({ oldG: '3up', oldM: 'super-middle', newG: '4up', newM: 'super-alt-middle', first: true }))].join('\n');
     assert(!/:\s*remove\s*\(/.test(all) && !all.includes('BLOOM_BIND'));
-    for (const f of ['Service.qml', 'Triggers.js', 'Onboarding.js']) {
+    // every QML / JS file of the plugin (Service.qml was split into sibling files)
+    for (const f of fs.readdirSync('.').filter(n => /\.(qml|js)$/.test(n))) {
         const code = fs.readFileSync(f, 'utf8').split('\n').filter(l => !l.trim().startsWith('//')).join('\n').replace(/\/\/.*$/gm, '');
         assert(!/:remove\s*\(/.test(code) && !code.includes('BLOOM_BIND'), f + ' uses a Lua handle');
     }
