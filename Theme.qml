@@ -215,7 +215,7 @@ QtObject {
     readonly property int xOutMs: 120          // retract
     readonly property real xNumberPx: 13
     readonly property real xTickInset: 5       // accent tick: this far in from the strip's centre-facing side
-    // ---- vertical layout (workspace column, after Omarchy's native Workspaces widget)
+    // ---- vertical and horizontal layouts (workspace column / row, after Omarchy's native Workspaces widget)
     readonly property real slotSize: 40        // slot is a square this big
     readonly property real slotGap: 3          // spacing between slot cells (pitch = slotSize + slotGap)
     readonly property real slotHair: 2         // drawn hairline between neighbouring slots (<= slotGap)
@@ -235,6 +235,7 @@ QtObject {
     readonly property int colEmptyMs: 140      // empty slots (opacity 0.5) fade over this
     readonly property real colEmptyAlpha: 0.45
     readonly property real colTickInset: 6.0
+    readonly property real rowTickInset: 4.5   // horizontal layout: the tick is above or below the label, so it sits closer to the edge
     readonly property real chipRowPitch: 42    // vertical step of wrapped chip rows
     readonly property int chipMaxCols: 8       // widest chip row
     readonly property real bandPad: 3          // glass band overhang beyond the outer chips

@@ -59,7 +59,7 @@ Item {
         }
     }
 
-    // vertical layout: chip band of the revealed slot, rising/retracting with its chips (one per slot)
+    // vertical / horizontal layout: chip band of the revealed slot, rising/retracting with its chips (one per slot)
     Repeater {
         id: vRailRep
         model: svc.vert && svc.revealed >= 0 && chipModel.count > 0 ? [svc.revealed] : []
@@ -196,7 +196,8 @@ Item {
                 id: lbl
                 readonly property real wantX: (chip.width - width) / 2
                 x: Math.max(svc.usable.x0 + 8 - chipLayer.x - chip.x, Math.min(svc.usable.x1 - 8 - chipLayer.x - chip.x - width, wantX))
-                y: -height - 8
+                // above the chip; below it when the chips hang under a row, where it would cover the workspaces
+                y: svc.vert && svc.horiz && svc.colLay.direction > 0 ? chip.height + 8 : -height - 8
                 width: Math.min(labelText.implicitWidth + 18, 300); height: 24; radius: 12
                 color: Qt.rgba(svc.th.glass.r, svc.th.glass.g, svc.th.glass.b, svc.ga(0.82))
                 border.width: 1; border.color: svc.th.line(0.18)
