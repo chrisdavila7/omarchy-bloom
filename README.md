@@ -1,6 +1,6 @@
 # Bloom
 
-A mouse-first radial or vertical workspace switcher for the Omarchy shell.
+A mouse-first radial, vertical or horizontal workspace switcher for the Omarchy shell.
 
 ![Bloom preview](preview.png)
 
@@ -29,7 +29,7 @@ You can instead write a [manual trigger](#triggers-in-detail). Bloom opens at th
 - Hover a workspace to see its windows; click it to switch.
 - Drag a window to another workspace to move it without changing focus.
 - Drop a window on another window to place them side by side on a dwindle workspace; otherwise it moves normally.
-- In the Bloom layout, click the centre well for a new workspace, or drop a window there to move it to one. The Vertical layout has no new-workspace action.
+- In the Bloom layout, click the centre well for a new workspace, or drop a window there to move it to one. The Vertical and Horizontal layouts have no new-workspace action.
 - Drag towards an edge bordering another monitor to reveal its workspaces, then drop on a slot to move the window there.
 - Open the Settings gear to change the layout, theme, pinned workspaces or triggers.
 
@@ -59,7 +59,9 @@ grep -n -i bloom ~/.config/hypr/*.lua
 
 ### Settings
 
-The card has **Look** rows for Layout (Bloom / Vertical), Theme (Neutral / Omarchy), and Pinned (Auto / 3 / 5 / 10). **Trigger** has Gesture (Off / 3↑ / 4↑, shown when a touchpad is detected) and Mouse (Off / Super+Mid / Super+Alt+Mid), plus setup or duplicate warnings where applicable. Hints are controlled through IPC, not a card row.
+The card has **Look** rows for Layout (Bloom / Vertical / Horizontal), Theme (Neutral / Omarchy), and Pinned (Auto / 3 / 5 / 10). **Trigger** has Gesture (Off / 3↑ / 4↑, shown when a touchpad is detected) and Mouse (Off / Super+Mid / Super+Alt+Mid), plus setup or duplicate warnings where applicable. Hints are controlled through IPC, not a card row.
+
+Vertical is a column of workspace slots and Horizontal a row, in the same order as the Omarchy bar. Both open centred on the cursor, with the window chips and the Settings card on the side facing the screen centre.
 
 Pinned Auto follows the Omarchy bar's Workspaces widget, currently five; occupied or current workspaces beyond the pinned count are added. Workspaces assigned to other monitors are omitted.
 
@@ -127,7 +129,7 @@ Run as `omarchy-shell io.github.chrisdavila7.bloom <function> [arg]`.
 | --- | --- | --- |
 | `toggle` | none | Open or close Bloom. |
 | `toggleAt` | `x y screen settings edge barSize` | Toggle at global logical coordinates on the named screen; `settings` is `true` or `false`; `edge` and `barSize` ensure clearance (used by the bar widget). |
-| `layout` | `bloom` or `vertical` | Set the layout; returns the new value, or an error string. |
+| `layout` | `bloom`, `vertical` or `horizontal` | Set the layout; returns the new value, or an error string. |
 | `theme` | `neutral` or `omarchy` | Set the theme; returns the new value, or an error string. |
 | `hints` | `on` or `off` | Turn the first-run hints on (resets all learned actions and hint counts) or off; returns the new value, or an error string. |
 | `pinned` | `auto`, `3`, `5` or `10` | Set the pinned workspace count; returns the new value, or an error string. |

@@ -22,14 +22,14 @@ Rectangle {
     readonly property real w: cardRows.width + svc.th.cardPad * 2
     readonly property real h: cardRows.height + svc.th.cardPad * 2
     // origin: the Settings item. bloom = the petal's outer edge midpoint, card sits just beyond it along the
-    // petal's axis; vertical = the slot's centre-facing side, card beside the column.
+    // petal's axis; vertical / horizontal = the slot's centre-facing side, card beside the column / row.
     readonly property point org: {
         const g = svc.landingPoint(svc.settingsIndex)
         return Qt.point(g.x, g.y)
     }
     readonly property var sp: svc.lay[svc.settingsIndex]
     // placement (Geometry.js cardPlace / ColumnGeometry.js cardPlace): bloom = adjacent to the ring (cardGap beyond
-    // its outer edge incl. hover growth) at the on-screen angle nearest the gear petal; vertical = beside the column
+    // its outer edge incl. hover growth) at the on-screen angle nearest the gear petal; vertical / horizontal = beside the column / row
     readonly property var place: svc.vert
         ? CG.cardPlace(svc.colLay, svc.settingsIndex, w, h, svc.th.cardGap, svc.usable, svc.th.cardMargin)
         : G.cardPlace(svc.hx + svc.driftX, svc.hy + svc.driftY, (sp ? sp.roH : svc.th.outerR * svc.ringK + svc.th.hoverGrow), sp ? sp.mid : -Math.PI / 2,
@@ -63,7 +63,7 @@ Rectangle {
         Repeater {
             model: {
                 const rows = [
-                    { key: "layout", kind: "seg", label: "Layout", opts: [{ name: "bloom", label: "Bloom" }, { name: "vertical", label: "Vertical" }] },
+                    { key: "layout", kind: "seg", label: "Layout", opts: [{ name: "bloom", label: "Bloom", w: 58 }, { name: "vertical", label: "Vertical", w: 65 }, { name: "horizontal", label: "Horizontal", w: 81 }] },
                     { key: "theme", kind: "seg", label: "Theme", opts: [{ name: "neutral", label: "Neutral" }, { name: "omarchy", label: "Omarchy" }] },
                     { key: "pinned", kind: "seg", label: "Pinned", opts: [{ name: "auto", label: "Auto" }, { name: "3", label: "3" }, { name: "5", label: "5" }, { name: "10", label: "10" }] },
                     { key: "trigger", kind: "head", label: "Trigger" }

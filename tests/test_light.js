@@ -51,8 +51,8 @@ assert(n >= 10 && lightN >= 3, `themes seen ${n}, light ${lightN}`)
 // settings card: every row's segments share segW * 2 px; each label fits its segment with >= 6 px either side at 12 px Inter Medium
 // segW lives in Theme.qml (the theme block moved out of Service.qml)
 const svc = fs.readFileSync('Theme.qml', 'utf8'), segW = +/readonly property real segW: (\d+)/.exec(svc)[1], total = segW * 2
-const px = { 'Off': 16.0, 'Super+Mid': 57.6, 'Super+Alt+Mid': 78.6, 'Bloom': 33.4, 'Vertical': 38.7, 'Neutral': 37.6, 'Omarchy': 47.7, 'Auto': 24.6, '3': 7.2, '5': 7.2, '10': 14.4, '3\u2191': 16.8, '4\u2191': 16.8 }
-const rows = { mouse: TR.mice, gesture: TR.gestures, layout: [{ label: 'Bloom', w: 1 }, { label: 'Vertical', w: 1 }], theme: [{ label: 'Neutral', w: 1 }, { label: 'Omarchy', w: 1 }], pinned: ['Auto', '3', '5', '10'].map(l => ({ label: l, w: 1 })) }
+const px = { 'Off': 16.0, 'Super+Mid': 57.6, 'Super+Alt+Mid': 78.6, 'Bloom': 35.6, 'Vertical': 42.8, 'Horizontal': 58.0, 'Neutral': 37.6, 'Omarchy': 47.7, 'Auto': 24.6, '3': 7.2, '5': 7.2, '10': 14.4, '3\u2191': 16.8, '4\u2191': 16.8 }
+const rows = { mouse: TR.mice, gesture: TR.gestures, layout: [{ label: 'Bloom', w: 58 }, { label: 'Vertical', w: 65 }, { label: 'Horizontal', w: 81 }], theme: [{ label: 'Neutral', w: 1 }, { label: 'Omarchy', w: 1 }], pinned: ['Auto', '3', '5', '10'].map(l => ({ label: l, w: 1 })) }
 for (const [k, opts] of Object.entries(rows)) {
   const sum = opts.reduce((x, o) => x + (o.w || 1), 0)
   if (k === 'mouse') assert.equal(sum, total, 'mouse weights fill the control exactly')

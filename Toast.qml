@@ -6,8 +6,12 @@ Rectangle {
     required property var svc
     id: toastPill
     readonly property bool anchored: svc.everOpened && svc.toastScreen === svc.targetScreen
+    // beside a column or row: below it, or above when that does not fit or a row's chips hang there
+    readonly property real railBelow: svc.colLay.y + svc.colLay.height + 14
+    readonly property real railAbove: svc.colLay.y - 14 - height
+    readonly property bool above: railBelow + height > svc.usable.y1 - 12 || (svc.horiz && svc.colLay.direction > 0 && railAbove >= svc.usable.y0 + 12)
     readonly property real wantY: !anchored ? svc.usable.y1 - 90 - height
-        : svc.vert ? (svc.colLay.y + svc.colLay.height + 14 + height <= svc.usable.y1 - 12 ? svc.colLay.y + svc.colLay.height + 14 : svc.colLay.y - 14 - height)
+        : svc.vert ? (above ? railAbove : railBelow)
         : (svc.hy < svc.usable.y1 - 260 ? svc.hy + 230 : svc.hy - 230 - height)
     x: Math.max(svc.usable.x0 + 12, Math.min(svc.usable.x1 - width - 12, (anchored ? svc.vigX : (svc.usable.x0 + svc.usable.x1) / 2) - width / 2))
     y: Math.max(svc.usable.y0 + 12, Math.min(svc.usable.y1 - height - 12, wantY)) + (svc.toastShown ? 0 : 8)

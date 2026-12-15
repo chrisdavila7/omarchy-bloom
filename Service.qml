@@ -18,7 +18,7 @@ import "XMon.js" as XM
 
 // Bloom: a mouse-first workspace switcher grown from the cursor as one smoked-glass object.
 // A hub, a continuous ring of wedge petals (workspaces) and, on hover, window chips on the petal's outer edge.
-// A vertical layout (an Omarchy-style workspace column) is available as a global setting.
+// A vertical layout (an Omarchy-style workspace column) and a horizontal one (the same slots as a row) are available as a global setting.
 Item {
     id: root
     property var shell: null
@@ -100,7 +100,7 @@ Item {
     }
 
     // ------------------------------------------------------------ layout setting
-    // Settings, persisted in ~/.local/state/bloom/settings.json as {"layout": "bloom"|"vertical", "theme": "neutral"|"omarchy"}.
+    // Settings, persisted in ~/.local/state/bloom/settings.json as {"layout": "bloom"|"vertical"|"horizontal", "theme": "neutral"|"omarchy"}.
     // layoutMode = the setting; lm = the layout the open switcher is showing (follows layoutMode when the
     // switcher is closed, or through the morph while it is open).
     readonly property string settingsDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/bloom"
@@ -115,8 +115,11 @@ Item {
         return true
     }
     property string lm: "bloom"
-    readonly property bool vert: lm === "vertical"
-    function validLayout(n) { return n === "bloom" || n === "vertical" }
+    readonly property bool vert: lm !== "bloom"     // a rail of slots (column or row) instead of the ring
+    // The drawn rail is a row. Kept while the rail morphs into the ring, so a row does not turn into a column on its way out.
+    property bool horiz: false
+    onLmChanged: if (lm !== "bloom") horiz = lm === "horizontal"
+    function validLayout(n) { return n === "bloom" || n === "vertical" || n === "horizontal" }
     function setLayout(name) {
         if (!validLayout(name)) return false
         const changed = name !== layoutMode
@@ -126,11 +129,13 @@ Item {
         return true
     }
     function applyLayout() { if (!shown) { lm = layoutMode; vK = vert ? 1 : 0 } }
-    // ---- morph: vK = how vertical the drawn switcher is (0 bloom .. 1 vertical), animated; lm flips at the start
+    // ---- morph: vK = how much of a rail the drawn switcher is (0 bloom .. 1 column / row), animated; lm flips at the start.
+    // turning: column <-> row, where vK stays 1 and the slots glide to their new places instead
     property real vK: 0
     property bool morphing: false
+    property bool turning: false
     NumberAnimation { id: morphAnim; target: root; property: "vK"; duration: root.dur(root.th.morphMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve
-        onFinished: { root.morphing = false; if (root.shown && root.active && root.lm !== root.layoutMode) root.requestMorph() } }
+        onFinished: { root.morphing = false; root.turning = false; if (root.shown && root.active && root.lm !== root.layoutMode) root.requestMorph() } }
     Timer { id: morphTimer; interval: th.morphWaitMs; onTriggered: root.startMorph() }
     function requestMorph() {
         if (!shown || !active || lm === layoutMode || morphing || morphTimer.running) return
@@ -145,9 +150,10 @@ Item {
     function startMorph() {
         if (!shown || !active) { morphing = false; return }
         if (revealed >= 0 || chipList.count > 0) { swapTimer.stop(); applyReveal(-1) }
+        turning = vert && layoutMode !== "bloom"
         lm = layoutMode
         clockAnim.stop(); clock = clockTotal
-        rimY = py
+        rimPos = horiz ? px : py
         morphAnim.stop(); morphAnim.from = vK; morphAnim.to = vert ? 1 : 0; morphAnim.start()
     }
     property bool hintsOn: true
@@ -421,7 +427,7 @@ Item {
     readonly property real clockTotal: phaseReduced ? th.reducedFadeMs : vert ? Math.max(colDistance(0), colDistance(itemCount - 1)) * th.colStagger + th.petalMs : (count - 1) * th.stagger + th.petalMs
     property var targetScreen: null
     property string monitorName: ""
-    // curX/curY = the pointer at open (kept 28 px from the edge). The vertical layout is centred on it; the bloom's hub (bhx/bhy)
+    // curX/curY = the pointer at open (kept 28 px from the edge). The vertical and horizontal layouts are centred on it; the bloom's hub (bhx/bhy)
     // is that point clamped inward so the whole ring incl. hover growth stays on screen. hx/hy = the hub of what is drawn now
     // (they glide between the two during a layout morph).
     property real curX: 0
@@ -522,7 +528,7 @@ Item {
     readonly property var arc: G.fullArc()
     readonly property real ringK: G.ringScale(count, th)
     readonly property var lay: G.layout(count, arc, th, ringK)
-    // vertical layout: items = workspaces, then Settings. The full rail is centered at open.
+    // vertical / horizontal layout: items = workspaces, then Settings. The full rail is centered at open.
     property int anchorIdx: 0
     readonly property int itemCount: frozen.length + 1
     readonly property int settingsIndex: frozen.length
@@ -534,9 +540,9 @@ Item {
         b.push(frozen.length)       // separator before Settings
         return b
     }
-    readonly property var colLay: CG.column(hx, hy, itemCount, anchorIdx, usable, th, colBreaks)
-    property real rimY: 0               // smoothed pointer y driving the vertical rim catch
-    Behavior on rimY { NumberAnimation { duration: root.hdur(th.aimMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
+    readonly property var colLay: (horiz ? CG.row : CG.column)(hx, hy, itemCount, anchorIdx, usable, th, colBreaks)
+    property real rimPos: 0             // smoothed pointer y (x in a row) driving the rail's rim catch
+    Behavior on rimPos { NumberAnimation { duration: root.hdur(th.aimMs); easing.type: Easing.BezierSpline; easing.bezierCurve: root.th.curve } }
     readonly property real vigX: hx + (colLay.x + colLay.width / 2 - hx) * vK
     readonly property real vigY: hy + (colLay.y + colLay.height / 2 - hy) * vK
     // layout glyph of the current workspace, read natively (files under ~/.local/state/omarchy/workspace-layouts)
@@ -572,11 +578,14 @@ Item {
     // reduced motion keeps a short fade (th.reducedChipMs) for things that appear / disappear (chips, bands, settings card) instead of popping
     function fdur(ms) { return th.reduced ? th.reducedChipMs : ms * th.animScale }
     function openFade(prog, k) { return phaseReduced ? Math.max(0, Math.min(1, clock / Math.max(1, clockTotal))) : Math.max(0, Math.min(1, prog * k)) }
-    // the column's groups (slots joined by hairlines; separators between groups): each is one glass silhouette
+    // the rail's groups (slots joined by hairlines; separators between groups): each is one glass silhouette
     readonly property var colGroups: {
         const L = colLay, out = []
         let st = 0
-        for (let i = 1; i <= L.count; i++) if (i === L.count || L.isBreak[i]) { out.push({ y: L.y + L.offsets[st], h: L.offsets[i - 1] + L.size - L.offsets[st] }); st = i }
+        for (let i = 1; i <= L.count; i++) if (i === L.count || L.isBreak[i]) {
+            const at = L.offsets[st], len = L.offsets[i - 1] + L.size - at
+            out.push(L.horizontal ? { x: L.x + at, y: L.y, w: len, h: L.size } : { x: L.x, y: L.y + at, w: L.size, h: len }); st = i
+        }
         return out
     }
     // Unfold easing: Hyprland's layersIn bezier (th.curveIn) forward when opening; closing mirrors layersOut's (1 - ease(1 - t)) so the
@@ -584,11 +593,11 @@ Item {
     function unfoldEase(t) { return active ? HL.ease(th.curveIn, t) : 1 - HL.ease(th.curveOut, 1 - t) }
     function colDistance(i) {
         const c = CG.itemCenter(colLay, i)
-        return c ? Math.abs(c.y - (colLay.y + colLay.height / 2)) / (th.slotSize + th.slotGap) : 0
+        return c ? Math.hypot(c.x - (colLay.x + colLay.width / 2), c.y - (colLay.y + colLay.height / 2)) / (th.slotSize + th.slotGap) : 0
     }
     function petalProg(i, clk) {
         if (phaseReduced) return 1
-        if (vert) {   // column: slots unfold outward from the rail center
+        if (vert) {   // rail: slots unfold outward from the rail center
             const tv = Math.max(0, Math.min(1, (clk - colDistance(i) * th.colStagger) / th.petalMs))
             return unfoldEase(tv)
         }
@@ -640,7 +649,7 @@ Item {
         if (i >= 0 && lay[i] && r > lay[i].ro + (i === hovered ? th.hoverGrow : 0)) return -1
         return i
     }
-    // ---- layout interface (per layout: Geometry.js = bloom, ColumnGeometry.js = vertical) ----
+    // ---- layout interface (per layout: Geometry.js = bloom, ColumnGeometry.js = vertical and horizontal) ----
     // itemHit(x, y)        item under the pointer or -1
     // landingPoint(i)      where a window dropped on item i vanishes into
     // inRevealRegion(x, y) pointer is on the open chip band / the corridor to it
@@ -671,7 +680,7 @@ Item {
         return false
     }
 
-    // ---- context text: what the living well (bloom) / caption pill (vertical) says right now.
+    // ---- context text: what the living well (bloom) / caption pill (vertical, horizontal) says right now.
     // Priority: dragging (the verb the release will perform, from dropPlan) > hovered item > first-run hint > nothing (plain glass).
     function wsName(id) { return vert ? wsLabel(id) : String(id) }
     function appName(cls) {
@@ -903,7 +912,7 @@ Item {
         const s = screenName ? Quickshell.screens.find(x => x.name === screenName) : Quickshell.screens.find(x => cx >= x.x && cx < x.x + x.width && cy >= x.y && cy < x.y + x.height)
         if (!s) { console.warn("Bloom: cursor is not on a known screen"); pending = false; return }
         lm = layoutMode
-        morphTimer.stop(); morphAnim.stop(); morphing = false; vK = vert ? 1 : 0
+        morphTimer.stop(); morphAnim.stop(); morphing = false; turning = false; vK = vert ? 1 : 0
         targetScreen = s; monitorName = s.name; sw = s.width; sh = s.height
         const pl = G.pointerLocal(cx, cy, s, usable, th.hubR + 6)
         curX = pl.x; curY = pl.y
@@ -917,9 +926,10 @@ Item {
         revealed = -1; chipsOpen = false; chipList.clear(); leaveList.clear(); railLeaveList.clear(); vRailLeaveList.clear()
         rebuild(); reloadModes()
         // An auto-hidden bar may reserve no space. Move the anchor inward by
-        // the full ring extent, so the switcher still clears the icon/bar.
+        // the full ring extent (a row under a top or bottom bar: its own half height), so the switcher still clears the icon/bar.
         if (edge) {
-            const distance = G.ringExtent(count, th) + th.edgeMargin + Math.max(0, Number(barSize) || 0) / 2
+            const flat = vert && horiz && (edge === "top" || edge === "bottom")
+            const distance = (flat ? th.slotSize / 2 + th.hoverGrow : G.ringExtent(count, th)) + th.edgeMargin + Math.max(0, Number(barSize) || 0) / 2
             if (edge === "top") curY += distance
             else if (edge === "bottom") curY -= distance
             else if (edge === "left") curX += distance
@@ -930,7 +940,7 @@ Item {
         const ci = frozen.indexOf(currentWs)
         if (ci >= 0) { aimRaw = baseMid(ci); aimAngle = aimRaw }
         anchorIdx = ci >= 0 ? ci : 0
-        rimY = curY
+        rimPos = horiz ? curX : curY
         pending = false; active = true; shown = true; inputReady = true; everOpened = true
         phaseReduced = th.reducedIn
         clockAnim.stop(); clockAnim.from = 0; clockAnim.to = clockTotal; clockAnim.duration = clockTotal; clockAnim.start()
@@ -941,7 +951,7 @@ Item {
     function closeBloom() {
         if (!shown || !active) return
         active = false; inputReady = false; settingsOpen = false
-        if (morphing || morphTimer.running) { morphTimer.stop(); morphAnim.stop(); morphing = false; lm = layoutMode; clock = clockTotal; vK = vert ? 1 : 0 }
+        if (morphing || morphTimer.running) { morphTimer.stop(); morphAnim.stop(); morphing = false; turning = false; lm = layoutMode; clock = clockTotal; vK = vert ? 1 : 0 }
         dragging = false; dragAddr = ""; flying = false; pressedIdx = -1; hoverWell = false; pressedWell = false; dropInfo = null
         clearStrip(); xLayout = null
         revealTimer.stop(); hideTimer.stop(); swapTimer.stop()
@@ -1039,7 +1049,7 @@ Item {
         const idx = xHover >= 0 ? -1 : itemHit(x, y)      // over a neighbour's strip the petals are not targets
         hoverWell = idx < 0 && wellHitAt(x, y)
         const region = idx < 0 && inRevealRegion(x, y)
-        if (vert) rimY = y
+        if (vert) rimPos = horiz ? x : y
         else {
             aimHold = aimHold ? r < th.aimDeadZone + th.aimDeadHyst : r < th.aimDeadZone
             if (idx >= 0) aimTo(ang)
@@ -1258,7 +1268,7 @@ Item {
             const cx = Number(x), cy = Number(y)
             if (isFinite(cx) && isFinite(cy)) root.toggleAt(cx, cy, screen, settings === "true", edge, Number(barSize))
         }
-        function layout(name: string): string { return root.setLayout(name) ? root.layoutMode : "error: layout must be bloom or vertical" }
+        function layout(name: string): string { return root.setLayout(name) ? root.layoutMode : "error: layout must be bloom, vertical or horizontal" }
         function theme(name: string): string { return root.setTheme(name) ? root.themeMode : "error: theme must be neutral or omarchy" }
         function hints(state: string): string { return root.setHints(state === "on" ? true : state === "off" ? false : null) ? (root.hintsOn ? "on" : "off") : "error: hints must be on or off" }
         function pinned(value: string): string { return root.setPinned(value) ? String(root.pinnedSetting) : "error: pinned must be auto, 3, 5 or 10" }
@@ -1366,7 +1376,7 @@ Item {
             onReleased: function (m) { root.pointerReleased(m.x, m.y, (m.modifiers & Qt.ShiftModifier) !== 0) }
         }
 
-        // bloom layout (Ring.qml), vertical layout (WorkspaceColumn.qml), chips + rails (Chips.qml)
+        // bloom layout (Ring.qml), vertical and horizontal layouts (WorkspaceColumn.qml), chips + rails (Chips.qml)
         Ring { svc: root }
 
         WorkspaceColumn { svc: root }
